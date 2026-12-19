@@ -1,5 +1,20 @@
 const apiCache = new Map<string, unknown>();
 
+export const API_BASE = (import.meta.env.VITE_API_URL || "").replace(
+  /\/+$/,
+  "",
+);
+
+export function getWsUrl(): string {
+  if (API_BASE) {
+    const parsed = new URL(API_BASE);
+    const proto = parsed.protocol === "https:" ? "wss:" : "ws:";
+    return `${proto}//${parsed.host}/ws`;
+  }
+  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+  return `${proto}//${window.location.host}/ws`;
+}
+
 export function getCached<T>(key: string): T | null {
   return (apiCache.get(key) as T) ?? null;
 }
@@ -12,9 +27,13 @@ export function clearApiCache(): void {
   apiCache.clear();
 }
 
-export async function apiFetch<T>(url: string, options?: RequestInit): Promise<T> {
+export async function apiFetch<T>(
+  url: string,
+  options?: RequestInit,
+): Promise<T> {
   const token = localStorage.getItem("auth_token");
-  const res = await fetch(url, {
+  const target = url.startsWith("/") ? `${API_BASE}${url}` : url;
+  const res = await fetch(target, {
     headers: {
       "Content-Type": "application/json",
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -26,7 +45,10 @@ export async function apiFetch<T>(url: string, options?: RequestInit): Promise<T
     localStorage.removeItem("auth_token");
     localStorage.removeItem("auth_user");
     apiCache.clear();
-    if (!window.location.pathname.startsWith("/login") && !window.location.pathname.startsWith("/live")) {
+    if (
+      !window.location.pathname.startsWith("/login") &&
+      !window.location.pathname.startsWith("/live")
+    ) {
       window.location.href = "/login";
     }
   }

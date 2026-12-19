@@ -16,7 +16,7 @@ import {
   CreditCard,
   Check,
 } from "lucide-react";
-import { apiFetch, formatCurrency, getCached } from "../lib/api";
+import { apiFetch, formatCurrency, getCached, getWsUrl } from "../lib/api";
 import { InvoiceTicket } from "../components/InvoiceTicket";
 import { useToast } from "../components/Toast";
 
@@ -78,7 +78,11 @@ interface GameType {
     fixed?: Record<string, number[]>;
     custom?: Record<number, Record<string, number[]>>;
   };
-  accessories_json: { name: string; billing: "fixed" | "time_based"; price: number }[];
+  accessories_json: {
+    name: string;
+    billing: "fixed" | "time_based";
+    price: number;
+  }[];
   grace_period_min?: number;
   happy_hours_json?: {
     enabled?: boolean;
@@ -106,7 +110,11 @@ interface DashboardState {
   gameTypes: GameType[];
   snacks: Snack[];
   todayRevenue: { total: number; cash: number; online: number };
-  taxConfig: { gst_enabled: boolean; gaming_tax_pct: number; food_tax_pct: number };
+  taxConfig: {
+    gst_enabled: boolean;
+    gaming_tax_pct: number;
+    food_tax_pct: number;
+  };
   shopSettings: { shop_name: string; upi_id: string; whatsapp_message: string };
 }
 
@@ -116,7 +124,10 @@ function getElapsedSec(s: Session, nowMs: number): number {
   const startMs = new Date(s.started_at).getTime();
   const paused = Number(s.accumulated_paused_sec || 0);
   if (s.status === "Paused" && s.paused_at) {
-    return Math.max(0, Math.floor((new Date(s.paused_at).getTime() - startMs) / 1000) - paused);
+    return Math.max(
+      0,
+      Math.floor((new Date(s.paused_at).getTime() - startMs) / 1000) - paused,
+    );
   }
   return Math.max(0, Math.floor((nowMs - startMs) / 1000) - paused);
 }
@@ -138,8 +149,13 @@ function formatShortTime(iso: string | null): string {
   });
 }
 
-function calcLiveBreakdown(gt: GameType | undefined, s: Session, elapsedSec: number) {
-  if (!gt) return { total: 0, gaming: 0, units: 1, intervalMin: 60, hourly: 80 };
+function calcLiveBreakdown(
+  gt: GameType | undefined,
+  s: Session,
+  elapsedSec: number,
+) {
+  if (!gt)
+    return { total: 0, gaming: 0, units: 1, intervalMin: 60, hourly: 80 };
   const day = DAYS[new Date(s.started_at).getDay()];
   const pIdx = Math.max(0, (s.players || 1) - 1);
   const dp = gt.day_pricing_json || {};
@@ -175,7 +191,10 @@ function calcLiveBreakdown(gt: GameType | undefined, s: Session, elapsedSec: num
 
   const fixedTable = useHH && hh?.fixed ? hh.fixed : dp.fixed;
   const hourly = Number(
-    fixedTable?.[day]?.[pIdx] ?? fixedTable?.[day]?.[0] ?? gt.base_rate_per_hr ?? 80
+    fixedTable?.[day]?.[pIdx] ??
+      fixedTable?.[day]?.[0] ??
+      gt.base_rate_per_hr ??
+      80,
   );
 
   let gaming = 0;
@@ -193,7 +212,9 @@ function calcLiveBreakdown(gt: GameType | undefined, s: Session, elapsedSec: num
     if (!matched) {
       const maxLvl = dp.levels[dp.levels.length - 1];
       const maxPrice = Number(row[dp.levels.length - 1] ?? hourly);
-      const extraUnits = Math.ceil(Math.max(0, effectiveMin - maxLvl) / intervalMin);
+      const extraUnits = Math.ceil(
+        Math.max(0, effectiveMin - maxLvl) / intervalMin,
+      );
       units = 1 + extraUnits;
       gaming = maxPrice + extraUnits * (hourly * (intervalMin / 60));
     }
@@ -204,10 +225,17 @@ function calcLiveBreakdown(gt: GameType | undefined, s: Session, elapsedSec: num
 
   const accHours = Math.max(1, Math.ceil(elapsedSec / 3600));
   const acc = (s.accessories_used_json || []).reduce(
-    (sum, a) => sum + (a.billing === "time_based" ? a.price * accHours * a.qty : a.price * a.qty),
-    0
+    (sum, a) =>
+      sum +
+      (a.billing === "time_based"
+        ? a.price * accHours * a.qty
+        : a.price * a.qty),
+    0,
   );
-  const snk = (s.snacks_used_json || []).reduce((sum, x) => sum + x.sale_price * x.qty, 0);
+  const snk = (s.snacks_used_json || []).reduce(
+    (sum, x) => sum + x.sale_price * x.qty,
+    0,
+  );
   return {
     total: Number((gaming + acc + snk).toFixed(2)),
     gaming: Number(gaming.toFixed(2)),
@@ -220,7 +248,7 @@ function calcLiveBreakdown(gt: GameType | undefined, s: Session, elapsedSec: num
 export default function DashboardPage() {
   const { notify } = useToast();
   const [state, setState] = useState<DashboardState | null>(() =>
-    getCached<DashboardState>("/api/dashboard/state")
+    getCached<DashboardState>("/api/dashboard/state"),
   );
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [hideRev, setHideRev] = useState(true);
@@ -238,16 +266,21 @@ export default function DashboardPage() {
   const discGaming = true;
   const [discFood, setDiscFood] = useState(false);
   const [discAcc, setDiscAcc] = useState(false);
-  const [payMode, setPayMode] = useState<"" | "Cash" | "Online" | "Split" | "Credit">("");
+  const [payMode, setPayMode] = useState<
+    "" | "Cash" | "Online" | "Split" | "Credit"
+  >("");
   const [splitCash, setSplitCash] = useState("");
   const [splitOnline, setSplitOnline] = useState("");
   const [billName, setBillName] = useState("");
   const [billPhone, setBillPhone] = useState("");
-  const [custDrafts, setCustDrafts] = useState<Record<number, { name: string; phone: string }>>({});
+  const [custDrafts, setCustDrafts] = useState<
+    Record<number, { name: string; phone: string }>
+  >({});
   const [reviewModalOpen, setReviewModalOpen] = useState(false);
   const [printSettingsOpen, setPrintSettingsOpen] = useState(false);
   const [paperWidth, setPaperWidth] = useState<"80mm" | "58mm">(
-    () => (localStorage.getItem("pos_paper_width") as "80mm" | "58mm") || "80mm"
+    () =>
+      (localStorage.getItem("pos_paper_width") as "80mm" | "58mm") || "80mm",
   );
 
   // Modals
@@ -287,7 +320,10 @@ export default function DashboardPage() {
       const next = { ...prev };
       for (const s of data.activeSessions) {
         if (!next[s.id]) {
-          next[s.id] = { name: s.customer_name || "", phone: s.customer_phone || "" };
+          next[s.id] = {
+            name: s.customer_name || "",
+            phone: s.customer_phone || "",
+          };
         }
       }
       return next;
@@ -298,8 +334,7 @@ export default function DashboardPage() {
     loadState().catch((e) => notify(e.message, "error"));
     const timer = setInterval(() => setNowMs(Date.now()), 1000);
 
-    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const ws = new WebSocket(`${proto}//${window.location.host}/ws`);
+    const ws = new WebSocket(getWsUrl());
     ws.onmessage = (ev) => {
       try {
         const msg = JSON.parse(ev.data);
@@ -307,8 +342,16 @@ export default function DashboardPage() {
       } catch {}
     };
 
+    const keepAlive = setInterval(
+      () => {
+        apiFetch("/api/ping").catch(() => {});
+      },
+      10 * 60 * 1000,
+    );
+
     return () => {
       clearInterval(timer);
+      clearInterval(keepAlive);
       ws.close();
     };
   }, []);
@@ -346,7 +389,9 @@ export default function DashboardPage() {
   }, [state?.activeSessions]);
 
   const startSession = async (resourceId: number) => {
-    const mins = stopTimerOn[resourceId] ? Number(stopTimers[resourceId] || 60) : 0;
+    const mins = stopTimerOn[resourceId]
+      ? Number(stopTimers[resourceId] || 60)
+      : 0;
     await apiFetch("/api/dashboard/sessions/start", {
       method: "POST",
       body: JSON.stringify({
@@ -367,7 +412,11 @@ export default function DashboardPage() {
 
   const markDone = async (s: Session) => {
     const draft = custDrafts[s.id];
-    if (draft && (draft.name !== (s.customer_name || "") || draft.phone !== (s.customer_phone || ""))) {
+    if (
+      draft &&
+      (draft.name !== (s.customer_name || "") ||
+        draft.phone !== (s.customer_phone || ""))
+    ) {
       await apiFetch(`/api/dashboard/sessions/${s.id}/details`, {
         method: "POST",
         body: JSON.stringify({
@@ -390,7 +439,9 @@ export default function DashboardPage() {
 
   const continueSession = async (s: Session) => {
     try {
-      await apiFetch(`/api/dashboard/sessions/${s.id}/continue`, { method: "POST" });
+      await apiFetch(`/api/dashboard/sessions/${s.id}/continue`, {
+        method: "POST",
+      });
       notify("Session restored to station");
       loadState();
     } catch (e: unknown) {
@@ -398,7 +449,10 @@ export default function DashboardPage() {
     }
   };
 
-  const updateSessionDetails = async (s: Session, patch: Record<string, unknown>) => {
+  const updateSessionDetails = async (
+    s: Session,
+    patch: Record<string, unknown>,
+  ) => {
     await apiFetch(`/api/dashboard/sessions/${s.id}/details`, {
       method: "POST",
       body: JSON.stringify(patch),
@@ -407,7 +461,7 @@ export default function DashboardPage() {
   };
 
   const selectedBills = (state?.pendingBilling || []).filter((b) =>
-    selectedIds.includes(b.id)
+    selectedIds.includes(b.id),
   );
 
   // Auto-sync customer name & phone from selected Billing sessions
@@ -417,18 +471,31 @@ export default function DashboardPage() {
       setBillPhone("");
       return;
     }
-    const withCust = selectedBills.find((b) => b.customer_name || b.customer_phone);
+    const withCust = selectedBills.find(
+      (b) => b.customer_name || b.customer_phone,
+    );
     if (withCust) {
       if (withCust.customer_name) setBillName(withCust.customer_name);
       if (withCust.customer_phone) setBillPhone(withCust.customer_phone);
     }
   }, [selectedIds.join(","), state?.pendingBilling.length]);
-  const billGaming = selectedBills.reduce((sum, s) => sum + Number(s.gaming_cost), 0);
-  const billAcc = selectedBills.reduce((sum, s) => sum + Number(s.accessories_cost), 0);
-  const billSnacks = selectedBills.reduce((sum, s) => sum + Number(s.snacks_cost), 0);
+  const billGaming = selectedBills.reduce(
+    (sum, s) => sum + Number(s.gaming_cost),
+    0,
+  );
+  const billAcc = selectedBills.reduce(
+    (sum, s) => sum + Number(s.accessories_cost),
+    0,
+  );
+  const billSnacks = selectedBills.reduce(
+    (sum, s) => sum + Number(s.snacks_cost),
+    0,
+  );
 
   const discBase =
-    (discGaming ? billGaming : 0) + (discFood ? billSnacks : 0) + (discAcc ? billAcc : 0);
+    (discGaming ? billGaming : 0) +
+    (discFood ? billSnacks : 0) +
+    (discAcc ? billAcc : 0);
   const billDisc = discPercent
     ? (discBase * Number(discVal || 0)) / 100
     : Number(discVal || 0);
@@ -436,9 +503,21 @@ export default function DashboardPage() {
   const buckets = { play: billGaming, accessories: billAcc, food: billSnacks };
   if (billDisc > 0 && discBase > 0) {
     const applied = Math.min(billDisc, discBase);
-    if (discGaming) buckets.play = Math.max(0, buckets.play - applied * (billGaming / discBase));
-    if (discAcc) buckets.accessories = Math.max(0, buckets.accessories - applied * (billAcc / discBase));
-    if (discFood) buckets.food = Math.max(0, buckets.food - applied * (billSnacks / discBase));
+    if (discGaming)
+      buckets.play = Math.max(
+        0,
+        buckets.play - applied * (billGaming / discBase),
+      );
+    if (discAcc)
+      buckets.accessories = Math.max(
+        0,
+        buckets.accessories - applied * (billAcc / discBase),
+      );
+    if (discFood)
+      buckets.food = Math.max(
+        0,
+        buckets.food - applied * (billSnacks / discBase),
+      );
   }
   const netGaming = buckets.play + buckets.accessories;
   const netFood = buckets.food;
@@ -447,10 +526,13 @@ export default function DashboardPage() {
         (
           (netGaming * Number(state.taxConfig.gaming_tax_pct || 0)) / 100 +
           (netFood * Number(state.taxConfig.food_tax_pct || 0)) / 100
-        ).toFixed(2)
+        ).toFixed(2),
       )
     : 0;
-  const billTotal = Math.max(0, Number((netGaming + netFood + billTax).toFixed(2)));
+  const billTotal = Math.max(
+    0,
+    Number((netGaming + netFood + billTax).toFixed(2)),
+  );
 
   const confirmGenerateInvoice = async () => {
     if (!payMode) {
@@ -477,7 +559,11 @@ export default function DashboardPage() {
           online_amount: Number(splitOnline || 0),
           discount_type: discPercent ? "percent" : "flat",
           discount_value: Number(discVal || 0),
-          discount_on: { play: discGaming, food: discFood, accessories: discAcc },
+          discount_on: {
+            play: discGaming,
+            food: discFood,
+            accessories: discAcc,
+          },
         }),
       });
       setReviewModalOpen(false);
@@ -487,19 +573,23 @@ export default function DashboardPage() {
       setBillName("");
       setBillPhone("");
       setDiscVal("0");
-      notify(`Invoice ${res.invoice.invoice_no} saved (${res.invoice.payment_mode})`);
+      notify(
+        `Invoice ${res.invoice.invoice_no} saved (${res.invoice.payment_mode})`,
+      );
       loadState();
     } catch (e: unknown) {
       notify((e as Error).message, "error");
     }
   };
 
-  if (!state) return <div className="text-sm text-gray-500">Loading dashboard...</div>;
+  if (!state)
+    return <div className="text-sm text-gray-500">Loading dashboard...</div>;
 
   const runningList = state.activeSessions;
   const idleList = state.resources.filter((r) => r.status === "Idle");
   const allSelected =
-    state.pendingBilling.length > 0 && selectedIds.length === state.pendingBilling.length;
+    state.pendingBilling.length > 0 &&
+    selectedIds.length === state.pendingBilling.length;
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-[1fr_354px] gap-4 lg:gap-6 items-start">
@@ -514,11 +604,16 @@ export default function DashboardPage() {
           const elapsed = s ? getElapsedSec(s, nowMs) : 0;
           const breakdown = s ? calcLiveBreakdown(gt, s, elapsed) : null;
           const liveCost = breakdown ? breakdown.total : 0;
-          const maxPlayers = Math.max(1, Number(gt?.day_pricing_json?.players || 1));
+          const maxPlayers = Math.max(
+            1,
+            Number(gt?.day_pricing_json?.players || 1),
+          );
           const isRunning = s?.status === "Running";
           const isPaused = s?.status === "Paused";
           const isExpanded = Boolean(openDetails[r.id]);
-          const stopChecked = s ? Boolean(s.stop_after_min) : Boolean(stopTimerOn[r.id]);
+          const stopChecked = s
+            ? Boolean(s.stop_after_min)
+            : Boolean(stopTimerOn[r.id]);
 
           return (
             <div key={r.id} className="flex flex-col gap-1.5">
@@ -563,8 +658,8 @@ export default function DashboardPage() {
                   isRunning
                     ? "border-emerald-300 dark:border-emerald-500/70 ring-4 ring-emerald-500/10 shadow-[0_14px_30px_-18px_rgba(5,150,105,0.45)]"
                     : isPaused
-                    ? "border-amber-300 dark:border-amber-400/60 shadow-sm"
-                    : "border-slate-200/80 dark:border-gray-700 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_10px_24px_-20px_rgba(15,23,42,0.35)]"
+                      ? "border-amber-300 dark:border-amber-400/60 shadow-sm"
+                      : "border-slate-200/80 dark:border-gray-700 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_10px_24px_-20px_rgba(15,23,42,0.35)]"
                 }`}
               >
                 {/* Header */}
@@ -607,8 +702,8 @@ export default function DashboardPage() {
                       isRunning
                         ? "text-emerald-900 dark:text-white"
                         : isPaused
-                        ? "text-amber-600 dark:text-amber-300"
-                        : "text-slate-900 dark:text-gray-400"
+                          ? "text-amber-600 dark:text-amber-300"
+                          : "text-slate-900 dark:text-gray-400"
                     }`}
                   >
                     {formatHMS(elapsed)}
@@ -717,7 +812,9 @@ export default function DashboardPage() {
                     <span className="text-indigo-600 dark:text-indigo-400 font-bold">
                       {s ? `${s.players}P` : "1P"}
                     </span>{" "}
-                    Details · ₹{Number(breakdown?.hourly ?? r.base_rate_per_hr).toFixed(2)}/hr
+                    Details · ₹
+                    {Number(breakdown?.hourly ?? r.base_rate_per_hr).toFixed(2)}
+                    /hr
                   </span>
                   {isExpanded ? (
                     <ChevronUp className="w-3.5 h-3.5" />
@@ -732,11 +829,16 @@ export default function DashboardPage() {
                     <div className="flex items-center justify-between">
                       <span className="text-gray-500 font-medium">Players</span>
                       <div className="flex gap-1">
-                        {Array.from({ length: maxPlayers }, (_, i) => i + 1).map((n) => (
+                        {Array.from(
+                          { length: maxPlayers },
+                          (_, i) => i + 1,
+                        ).map((n) => (
                           <button
                             key={n}
                             type="button"
-                            onClick={() => updateSessionDetails(s, { players: n })}
+                            onClick={() =>
+                              updateSessionDetails(s, { players: n })
+                            }
                             className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
                               s.players === n
                                 ? "bg-indigo-600 text-white"
@@ -751,18 +853,26 @@ export default function DashboardPage() {
 
                     {gt?.accessories_json?.length ? (
                       <div className="pt-1.5 border-t border-gray-200 dark:border-gray-700">
-                        <div className="text-[10.5px] text-gray-500 mb-1">Accessories</div>
+                        <div className="text-[10.5px] text-gray-500 mb-1">
+                          Accessories
+                        </div>
                         <div className="flex flex-wrap gap-1">
                           {gt.accessories_json.map((acc) => (
                             <button
                               key={acc.name}
                               type="button"
                               onClick={() => {
-                                const next = [...(s.accessories_used_json || [])];
-                                const idx = next.findIndex((x) => x.name === acc.name);
+                                const next = [
+                                  ...(s.accessories_used_json || []),
+                                ];
+                                const idx = next.findIndex(
+                                  (x) => x.name === acc.name,
+                                );
                                 if (idx >= 0) next[idx].qty += 1;
                                 else next.push({ ...acc, qty: 1 });
-                                updateSessionDetails(s, { accessories_used_json: next });
+                                updateSessionDetails(s, {
+                                  accessories_used_json: next,
+                                });
                               }}
                               className="px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 text-[10.5px] font-medium"
                             >
@@ -774,7 +884,9 @@ export default function DashboardPage() {
                     ) : null}
 
                     <div className="pt-1.5 border-t border-gray-200 dark:border-gray-700">
-                      <div className="text-[10.5px] text-gray-500 mb-1">Snacks</div>
+                      <div className="text-[10.5px] text-gray-500 mb-1">
+                        Snacks
+                      </div>
                       <div className="flex flex-wrap gap-1">
                         {state.snacks.map((sn) => (
                           <button
@@ -782,7 +894,9 @@ export default function DashboardPage() {
                             type="button"
                             onClick={() => {
                               const next = [...(s.snacks_used_json || [])];
-                              const idx = next.findIndex((x) => x.snack_id === sn.id);
+                              const idx = next.findIndex(
+                                (x) => x.snack_id === sn.id,
+                              );
                               if (idx >= 0) next[idx].qty += 1;
                               else
                                 next.push({
@@ -791,7 +905,9 @@ export default function DashboardPage() {
                                   sale_price: Number(sn.sale_price),
                                   qty: 1,
                                 });
-                              updateSessionDetails(s, { snacks_used_json: next });
+                              updateSessionDetails(s, {
+                                snacks_used_json: next,
+                              });
                             }}
                             className="px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 text-[10.5px] font-medium"
                           >
@@ -839,12 +955,15 @@ export default function DashboardPage() {
                             ...prev,
                             [s.id]: {
                               name: e.target.value,
-                              phone: prev[s.id]?.phone ?? s.customer_phone ?? "",
+                              phone:
+                                prev[s.id]?.phone ?? s.customer_phone ?? "",
                             },
                           }))
                         }
                         onBlur={(e) =>
-                          updateSessionDetails(s, { customer_name: e.target.value })
+                          updateSessionDetails(s, {
+                            customer_name: e.target.value,
+                          })
                         }
                         className="px-2.5 py-1 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-[11.5px]"
                       />
@@ -852,7 +971,9 @@ export default function DashboardPage() {
                         type="tel"
                         inputMode="numeric"
                         placeholder="Customer phone"
-                        value={custDrafts[s.id]?.phone ?? s.customer_phone ?? ""}
+                        value={
+                          custDrafts[s.id]?.phone ?? s.customer_phone ?? ""
+                        }
                         onChange={(e) =>
                           setCustDrafts((prev) => ({
                             ...prev,
@@ -863,7 +984,9 @@ export default function DashboardPage() {
                           }))
                         }
                         onBlur={(e) =>
-                          updateSessionDetails(s, { customer_phone: e.target.value })
+                          updateSessionDetails(s, {
+                            customer_phone: e.target.value,
+                          })
                         }
                         className="px-2.5 py-1 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-[11.5px]"
                       />
@@ -896,7 +1019,11 @@ export default function DashboardPage() {
               aria-label="Toggle today's revenue"
               className="text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white flex items-center"
             >
-              {hideRev ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+              {hideRev ? (
+                <Eye className="w-3.5 h-3.5" />
+              ) : (
+                <EyeOff className="w-3.5 h-3.5" />
+              )}
             </button>
           </div>
           <div className="flex items-center gap-1.5">
@@ -938,7 +1065,7 @@ export default function DashboardPage() {
                   type="button"
                   onClick={() =>
                     setSelectedIds(
-                      allSelected ? [] : state.pendingBilling.map((b) => b.id)
+                      allSelected ? [] : state.pendingBilling.map((b) => b.id),
                     )
                   }
                   className="text-[12px] font-medium text-indigo-600 dark:text-indigo-400 hover:underline"
@@ -955,7 +1082,8 @@ export default function DashboardPage() {
           {/* Completed Sessions */}
           {state.pendingBilling.length === 0 ? (
             <div className="py-6 text-center text-xs font-semibold text-gray-500 dark:text-gray-400 border border-dashed border-gray-200 dark:border-gray-700 rounded-xl px-4">
-              No completed sessions yet. Click &quot;Done&quot; on a station to add it here.
+              No completed sessions yet. Click &quot;Done&quot; on a station to
+              add it here.
             </div>
           ) : (
             <div className="space-y-2 max-h-60 sm:max-h-72 overflow-y-auto">
@@ -983,7 +1111,7 @@ export default function DashboardPage() {
                             setSelectedIds((prev) =>
                               e.target.checked
                                 ? [...prev, b.id]
-                                : prev.filter((x) => x !== b.id)
+                                : prev.filter((x) => x !== b.id),
                             )
                           }
                           className="w-4 h-4 rounded text-blue-600"
@@ -998,7 +1126,8 @@ export default function DashboardPage() {
                             )}
                           </div>
                           <div className="text-[10px] font-semibold text-gray-500 tabular-nums">
-                            {formatShortTime(b.started_at)} – {formatShortTime(b.ended_at)} ·{" "}
+                            {formatShortTime(b.started_at)} –{" "}
+                            {formatShortTime(b.ended_at)} ·{" "}
                             {formatHMS(b.duration_sec)}
                           </div>
                         </div>
@@ -1011,22 +1140,33 @@ export default function DashboardPage() {
                     <div className="px-3 pb-2.5 pt-2 border-t border-gray-200/80 dark:border-gray-700 bg-gray-50/80 dark:bg-gray-900/40 rounded-b-md space-y-1.5">
                       {(() => {
                         const gt = gameTypeMap.get(b.game_type_id);
-                        const intervalMin = Math.max(1, Number(gt?.billing_interval_min || 60));
-                        const units = Math.max(1, Math.ceil(b.duration_sec / 60 / intervalMin));
+                        const intervalMin = Math.max(
+                          1,
+                          Number(gt?.billing_interval_min || 60),
+                        );
+                        const units = Math.max(
+                          1,
+                          Math.ceil(b.duration_sec / 60 / intervalMin),
+                        );
                         return (
                           <div className="flex justify-between text-[11.5px] text-gray-600 dark:text-gray-300">
                             <span>
-                              Base ({b.players}P) × {units} {units === 1 ? "unit" : "units"} (
-                              {intervalMin} min)
+                              Base ({b.players}P) × {units}{" "}
+                              {units === 1 ? "unit" : "units"} ({intervalMin}{" "}
+                              min)
                             </span>
-                            <span className="tabular-nums">{formatCurrency(b.gaming_cost)}</span>
+                            <span className="tabular-nums">
+                              {formatCurrency(b.gaming_cost)}
+                            </span>
                           </div>
                         );
                       })()}
                       {Number(b.snacks_cost) > 0 && (
                         <div className="flex justify-between text-[11.5px] text-gray-600 dark:text-gray-300">
                           <span>Snacks</span>
-                          <span className="tabular-nums">{formatCurrency(b.snacks_cost)}</span>
+                          <span className="tabular-nums">
+                            {formatCurrency(b.snacks_cost)}
+                          </span>
                         </div>
                       )}
                       {Number(b.accessories_cost) > 0 && (
@@ -1107,7 +1247,8 @@ export default function DashboardPage() {
                 <div className="flex flex-wrap items-center gap-3 text-[11px] text-gray-500">
                   <span>Discount on:</span>
                   <label className="flex items-center gap-1 opacity-70">
-                    <input type="checkbox" checked={discGaming} disabled /> Gaming
+                    <input type="checkbox" checked={discGaming} disabled />{" "}
+                    Gaming
                   </label>
                   <label className="flex items-center gap-1">
                     <input
@@ -1192,14 +1333,18 @@ export default function DashboardPage() {
             </div>
             <div className="space-y-3 text-sm">
               <div>
-                <label className="block text-xs text-gray-500 mb-1">From Running Station</label>
+                <label className="block text-xs text-gray-500 mb-1">
+                  From Running Station
+                </label>
                 <select
                   value={transferFrom}
                   onChange={(e) => setTransferFrom(Number(e.target.value))}
                   className="w-full px-3 py-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900"
                 >
                   {runningList.map((s) => {
-                    const r = state.resources.find((x) => x.id === s.resource_id);
+                    const r = state.resources.find(
+                      (x) => x.id === s.resource_id,
+                    );
                     return (
                       <option key={s.id} value={s.id}>
                         {r?.name} ({s.customer_name || "Walk-in"})
@@ -1209,7 +1354,9 @@ export default function DashboardPage() {
                 </select>
               </div>
               <div>
-                <label className="block text-xs text-gray-500 mb-1">To Idle Station</label>
+                <label className="block text-xs text-gray-500 mb-1">
+                  To Idle Station
+                </label>
                 <select
                   value={transferTo}
                   onChange={(e) => setTransferTo(Number(e.target.value))}
@@ -1234,10 +1381,13 @@ export default function DashboardPage() {
               <button
                 type="button"
                 onClick={async () => {
-                  await apiFetch(`/api/dashboard/sessions/${transferFrom}/transfer`, {
-                    method: "POST",
-                    body: JSON.stringify({ to_resource_id: transferTo }),
-                  });
+                  await apiFetch(
+                    `/api/dashboard/sessions/${transferFrom}/transfer`,
+                    {
+                      method: "POST",
+                      body: JSON.stringify({ to_resource_id: transferTo }),
+                    },
+                  );
                   setTransferModal(false);
                   notify("Session transferred");
                   loadState();
@@ -1270,7 +1420,9 @@ export default function DashboardPage() {
             />
             <div className="flex flex-wrap gap-1.5">
               {state.snacks
-                .filter((sn) => sn.name.toLowerCase().includes(snackSearch.toLowerCase()))
+                .filter((sn) =>
+                  sn.name.toLowerCase().includes(snackSearch.toLowerCase()),
+                )
                 .map((sn) => (
                   <button
                     key={sn.id}
@@ -1339,7 +1491,9 @@ export default function DashboardPage() {
               />
               <select
                 value={snackPayMode}
-                onChange={(e) => setSnackPayMode(e.target.value as "Cash" | "Online")}
+                onChange={(e) =>
+                  setSnackPayMode(e.target.value as "Cash" | "Online")
+                }
                 className="px-2.5 py-1.5 rounded border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900"
               >
                 <option value="Cash">Cash</option>
@@ -1352,9 +1506,11 @@ export default function DashboardPage() {
                 {formatCurrency(
                   Math.max(
                     0,
-                    snackCart.reduce((sum, i) => sum + i.sale_price * i.qty, 0) -
-                      Number(snackDiscount || 0)
-                  )
+                    snackCart.reduce(
+                      (sum, i) => sum + i.sale_price * i.qty,
+                      0,
+                    ) - Number(snackDiscount || 0),
+                  ),
                 )}
               </div>
               <button
@@ -1472,7 +1628,10 @@ export default function DashboardPage() {
                     aria-label="Payment Mode"
                     value={payMode}
                     onChange={(e) =>
-                      setPayMode(e.target.value as "" | "Cash" | "Online" | "Split" | "Credit")
+                      setPayMode(
+                        e.target.value as
+                          "" | "Cash" | "Online" | "Split" | "Credit",
+                      )
                     }
                     className={`h-9 pl-8 pr-7 w-full rounded-lg border bg-white dark:bg-gray-800 text-[13px] font-medium ${
                       !payMode
@@ -1515,7 +1674,9 @@ export default function DashboardPage() {
 
                 {payMode === "Credit" && (
                   <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <span className="text-gray-500 font-medium">Collecting now (optional):</span>
+                    <span className="text-gray-500 font-medium">
+                      Collecting now (optional):
+                    </span>
                     <input
                       type="number"
                       placeholder="Cash now"
@@ -1531,7 +1692,8 @@ export default function DashboardPage() {
                       className="w-24 h-8 px-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800"
                     />
                     <span className="text-[11px] text-amber-600">
-                      The whole bill — {formatCurrency(billTotal)} — goes on pending payment.
+                      The whole bill — {formatCurrency(billTotal)} — goes on
+                      pending payment.
                     </span>
                   </div>
                 )}
@@ -1541,7 +1703,7 @@ export default function DashboardPage() {
                 {billPhone.trim() && (
                   <a
                     href={`https://wa.me/${billPhone.trim()}?text=${encodeURIComponent(
-                      `${state.shopSettings.shop_name || "Turbo Gaming Zone"} | Total: ₹${billTotal}`
+                      `${state.shopSettings.shop_name || "Turbo Gaming Zone"} | Total: ₹${billTotal}`,
                     )}`}
                     target="_blank"
                     rel="noreferrer"
@@ -1578,14 +1740,15 @@ export default function DashboardPage() {
                   gaming_cost: b.gaming_cost,
                   snacks_cost: b.snacks_cost,
                   accessories_cost: b.accessories_cost,
-                  interval_min: gameTypeMap.get(b.game_type_id)?.billing_interval_min || 60,
+                  interval_min:
+                    gameTypeMap.get(b.game_type_id)?.billing_interval_min || 60,
                 }))}
                 snacks={selectedBills.flatMap((b) =>
                   (b.snacks_used_json || []).map((sn) => ({
                     snack_name: sn.name,
                     qty: sn.qty,
                     line_total: sn.sale_price * sn.qty,
-                  }))
+                  })),
                 )}
                 discountAmount={billDisc}
                 taxAmount={billTax}
@@ -1602,15 +1765,21 @@ export default function DashboardPage() {
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
           <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 p-5 space-y-4">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold">Edit timer — {editTimerModal.stationName}</h3>
+              <h3 className="text-sm font-semibold">
+                Edit timer — {editTimerModal.stationName}
+              </h3>
               <button type="button" onClick={() => setEditTimerModal(null)}>
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <p className="text-xs text-gray-500">Set the elapsed time for this session.</p>
+            <p className="text-xs text-gray-500">
+              Set the elapsed time for this session.
+            </p>
             <div className="grid grid-cols-3 gap-2 text-center">
               <div>
-                <label className="block text-[11px] text-gray-500 mb-1">HH</label>
+                <label className="block text-[11px] text-gray-500 mb-1">
+                  HH
+                </label>
                 <input
                   type="number"
                   min="0"
@@ -1622,7 +1791,9 @@ export default function DashboardPage() {
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-gray-500 mb-1">MM</label>
+                <label className="block text-[11px] text-gray-500 mb-1">
+                  MM
+                </label>
                 <input
                   type="number"
                   min="0"
@@ -1635,7 +1806,9 @@ export default function DashboardPage() {
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-gray-500 mb-1">SS</label>
+                <label className="block text-[11px] text-gray-500 mb-1">
+                  SS
+                </label>
                 <input
                   type="number"
                   min="0"
@@ -1663,10 +1836,13 @@ export default function DashboardPage() {
                     Number(editTimerModal.hh || 0) * 3600 +
                     Number(editTimerModal.mm || 0) * 60 +
                     Number(editTimerModal.ss || 0);
-                  await apiFetch(`/api/dashboard/sessions/${editTimerModal.sessionId}/edit-timer`, {
-                    method: "POST",
-                    body: JSON.stringify({ elapsed_sec: totalSec }),
-                  });
+                  await apiFetch(
+                    `/api/dashboard/sessions/${editTimerModal.sessionId}/edit-timer`,
+                    {
+                      method: "POST",
+                      body: JSON.stringify({ elapsed_sec: totalSec }),
+                    },
+                  );
                   setEditTimerModal(null);
                   notify("Timer updated");
                   loadState();
@@ -1684,13 +1860,18 @@ export default function DashboardPage() {
       {receiptModal && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
           <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 p-5 space-y-4 text-center">
-            <div className="text-emerald-600 font-bold text-lg">Invoice Generated</div>
-            <div className="text-sm font-semibold">{receiptModal.invoice_no}</div>
+            <div className="text-emerald-600 font-bold text-lg">
+              Invoice Generated
+            </div>
+            <div className="text-sm font-semibold">
+              {receiptModal.invoice_no}
+            </div>
             <div className="text-2xl font-bold tabular-nums">
               {formatCurrency(receiptModal.total_amount)}
             </div>
             <div className="text-xs text-gray-500">
-              {receiptModal.payment_mode} · {receiptModal.customer_name || "Walk-in"}
+              {receiptModal.payment_mode} ·{" "}
+              {receiptModal.customer_name || "Walk-in"}
             </div>
             <div className="flex gap-2 justify-center pt-2">
               <button
@@ -1702,7 +1883,7 @@ export default function DashboardPage() {
               </button>
               <a
                 href={`https://wa.me/${receiptModal.customer_phone || ""}?text=${encodeURIComponent(
-                  `${state.shopSettings.whatsapp_message || "Bill"} | ${receiptModal.invoice_no}: ₹${receiptModal.total_amount}`
+                  `${state.shopSettings.whatsapp_message || "Bill"} | ${receiptModal.invoice_no}: ₹${receiptModal.total_amount}`,
                 )}`}
                 target="_blank"
                 rel="noreferrer"
