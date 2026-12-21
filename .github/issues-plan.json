@@ -1,0 +1,98 @@
+[
+  {
+    "order": 1,
+    "phase": "phase-1",
+    "priority": "P0-critical",
+    "status": "done",
+    "title": "[Phase 1] App Shell, Deep-Navy Sidebar, Theme Toggle & Live Clock",
+    "body": "## Status\nAlready implemented and verified in `src/components/Layout.tsx` and `src/App.tsx`.\n\n## Scope\n- Sticky collapsible `236px` sidebar (`#0b1020`) with grouped navigation.\n- Sticky `65px` top header with live clock and dark/light mode toggle.\n- Reusable `Card`, `PageHeader`, `DateRangePicker`, and `ToastProvider`."
+  },
+  {
+    "order": 2,
+    "phase": "phase-1",
+    "priority": "P0-critical",
+    "status": "done",
+    "title": "[Phase 1] Shop Setup UI (Rate Card, Resources, Staff, Snacks, Live View, Tax, Details)",
+    "body": "## Status\nAlready implemented and verified in `src/pages/shop-setup/*`.\n\n## Scope\n- Rate Card with player-count pricing.\n- Manage Resources (add, bulk add, reorder, edit, delete).\n- Manage Staff (25 permissions, passwords, active/inactive toggle, attendance).\n- Manage Snacks (items + stock in/out), Live Session View, Tax & GST, Shop Details."
+  },
+  {
+    "order": 3,
+    "phase": "phase-1",
+    "priority": "P0-critical",
+    "status": "done",
+    "title": "[Phase 1] Reports UI & Invoice View/Edit/Delete/Print Modals",
+    "body": "## Status\nAlready implemented and verified in `src/pages/reports/*` and `src/components/InvoiceModals.tsx`.\n\n## Scope\n- System Usage, Daily Revenue, Monthly Revenue, Snacks Report, Activity Timeline, Expenses.\n- Clickable invoice numbers opening printable Invoice View, Edit, and Delete modals.\n- Instant in-memory API cache (`apiCache`) to eliminate route-switch loading flicker."
+  },
+  {
+    "order": 4,
+    "phase": "phase-2",
+    "priority": "P0-critical",
+    "status": "done",
+    "title": "[Phase 2] Live Dashboard, Session Timers, Billing Desk & Public /live/:id QR View",
+    "body": "## Status\nAlready implemented and verified in `src/pages/DashboardPage.tsx` and `src/pages/PublicLiveStationPage.tsx`.\n\n## Scope\n- Real-time station cards with Start/Pause/Resume/Done/Reset/Continue/Transfer/Edit-Timer.\n- Customer detail sync to Billing & Quick Actions desk, Snacks-only sale, Generate Invoice.\n- WebSocket live updates and public `/live/:id` station viewer."
+  },
+  {
+    "order": 5,
+    "phase": "phase-2",
+    "priority": "P0-critical",
+    "status": "done",
+    "title": "[Phase 2] Login Page, AuthContext, RequireAuth & Role-Filtered Sidebar",
+    "body": "## Status\nAlready implemented and verified in `src/pages/LoginPage.tsx`, `src/context/AuthContext.tsx`, `src/App.tsx`, and `src/components/Layout.tsx`.\n\n## Scope\n- `/login` screen with Bearer token persistence and 401 auto-redirect.\n- Role-based filtering of `Shop Setup` and `Reports` navigation items.\n- Active user badge and `Logout` button in sidebar footer."
+  },
+  {
+    "order": 6,
+    "phase": "phase-2",
+    "priority": "P1-high",
+    "status": "done",
+    "title": "[Ops] Vercel Deployment Prep (VITE_API_URL, getWsUrl, 10m /api/ping, Husky + Prettier)",
+    "body": "## Status\nAlready implemented and verified in `src/lib/api.ts`, `src/pages/DashboardPage.tsx`, and `.husky/pre-commit`.\n\n## Scope\n- `VITE_API_URL` support for HTTP `apiFetch` and `getWsUrl()` WebSockets.\n- 10-minute `/api/ping` keep-alive when Dashboard is open.\n- Husky + `lint-staged` + Prettier pre-commit formatting."
+  },
+  {
+    "order": 7,
+    "phase": "phase-2",
+    "priority": "P1-high",
+    "status": "todo",
+    "title": "[Phase 2] Change Password Modal in Header / Profile",
+    "body": "## Goal\nAllow logged-in Owner and Staff users to change their password from the UI.\n\n## Tasks\n- [ ] Add a Change Password modal wired to `POST /api/auth/change-password`.\n- [ ] Add a trigger button in the sidebar footer or top header."
+  },
+  {
+    "order": 8,
+    "phase": "phase-2",
+    "priority": "P1-high",
+    "status": "todo",
+    "title": "[Ops] Deploy Frontend to Vercel & Verify SPA Routing (vercel.json)",
+    "body": "## Goal\nDeploy `client/` to Vercel with `VITE_API_URL` pointing to Render and ensure deep-links (`/login`, `/reports/daily-revenue`, `/live/:id`) do not 404 on refresh.\n\n## Tasks\n- [ ] Add `vercel.json` rewrite rule (`/(.*)` -> `/index.html`).\n- [ ] Set `VITE_API_URL` in Vercel Project Settings.\n- [ ] Verify login, dashboard WebSocket updates, and `/live/:id` in production."
+  },
+  {
+    "order": 9,
+    "phase": "phase-3",
+    "priority": "P1-high",
+    "status": "todo",
+    "title": "[Phase 3] Customer Details & Credit (Khata) Management Pages",
+    "body": "## Goal\nReplace `/rewards/customers` placeholder with full customer directory and credit balance management.\n\n## Tasks\n- [ ] Customer list, search, phone lookup, and visit/spend history.\n- [ ] View & settle pending Credit invoices.\n- [ ] Autocomplete existing customers on the Dashboard session timer."
+  },
+  {
+    "order": 10,
+    "phase": "phase-3",
+    "priority": "P1-high",
+    "status": "todo",
+    "title": "[Phase 3] Membership Plans, Membership Report & Loyalty Program UI",
+    "body": "## Goal\nReplace `/rewards/memberships`, `/rewards/report`, and `/rewards/loyalty` placeholders.\n\n## Tasks\n- [ ] Create/edit Hours, Wallet, and Discount membership plans.\n- [ ] Assign plans to customers and show active balance on Billing Desk.\n- [ ] Configure loyalty points earn/redeem rules and render Membership Report."
+  },
+  {
+    "order": 11,
+    "phase": "phase-3",
+    "priority": "P2-medium",
+    "status": "todo",
+    "title": "[Phase 3] Advanced Bookings (List & Seat Views) & Tournaments UI",
+    "body": "## Goal\nReplace `/bookings` and `/tournaments` placeholders.\n\n## Tasks\n- [ ] Bookings calendar/list + visual Seat View with 1-click \"Start Session\".\n- [ ] Tournament creation, player registration, and bracket view."
+  },
+  {
+    "order": 12,
+    "phase": "phase-4",
+    "priority": "P2-medium",
+    "status": "todo",
+    "title": "[Phase 4] Device Control UI (PC Lock, TV Lock, Smart Plug)",
+    "body": "## Goal\nReplace `/devices/*` placeholders with hardware control and pairing screens.\n\n## Tasks\n- [ ] Station-to-device mapping UI for PC Lock agent, TV Lock, and Smart Plugs.\n- [ ] Live online/locked status indicators on Dashboard station cards."
+  }
+]
