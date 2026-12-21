@@ -14,12 +14,31 @@ import {
   Sun,
   Moon,
   Gamepad2,
-  PlayCircle,
-  Sparkles,
-  Clock,
   LogOut,
+  Database,
+  KeyRound,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
+import ChangePasswordModal from "./ChangePasswordModal";
+
+function LiveClock() {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return (
+    <div className="hidden md:flex h-9 px-2.5 rounded-lg border border-gray-200 dark:border-gray-600 bg-gradient-to-br from-gray-50 to-gray-100 dark:from-gray-700 dark:to-gray-800 items-center text-right shadow-sm">
+      <span className="text-[12px] font-semibold tabular-nums whitespace-nowrap text-gray-800 dark:text-gray-100">
+        {now.toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+        })}
+      </span>
+    </div>
+  );
+}
 
 interface NavItem {
   label: string;
@@ -34,6 +53,7 @@ interface NavGroup {
   items?: NavItem[];
   to?: string;
   permission?: string;
+  ownerOnly?: boolean;
 }
 
 const NAV_GROUPS: NavGroup[] = [
@@ -48,13 +68,37 @@ const NAV_GROUPS: NavGroup[] = [
     label: "Shop Setup",
     icon: <Store className="w-[18px] h-[18px]" />,
     items: [
-      { label: "Rate Card", to: "/shop-setup/rate-card", permission: "Manage Rate Card" },
-      { label: "Manage Resources", to: "/shop-setup/resources", permission: "Manage Resources" },
-      { label: "Manage Staff", to: "/shop-setup/staff", permission: "Manage Staff" },
-      { label: "Manage Snacks", to: "/shop-setup/snacks", permission: "Manage Snacks" },
-      { label: "Live Session View", to: "/shop-setup/live-session", permission: "Customer Live View" },
+      {
+        label: "Rate Card",
+        to: "/shop-setup/rate-card",
+        permission: "Manage Rate Card",
+      },
+      {
+        label: "Manage Resources",
+        to: "/shop-setup/resources",
+        permission: "Manage Resources",
+      },
+      {
+        label: "Manage Staff",
+        to: "/shop-setup/staff",
+        permission: "Manage Staff",
+      },
+      {
+        label: "Manage Snacks",
+        to: "/shop-setup/snacks",
+        permission: "Manage Snacks",
+      },
+      {
+        label: "Live Session View",
+        to: "/shop-setup/live-session",
+        permission: "Customer Live View",
+      },
       { label: "Tax Config", to: "/shop-setup/tax", permission: "Tax & GST" },
-      { label: "Shop Details", to: "/shop-setup/details", permission: "Shop Details" },
+      {
+        label: "Shop Details",
+        to: "/shop-setup/details",
+        permission: "Shop Details",
+      },
     ],
   },
   {
@@ -62,12 +106,36 @@ const NAV_GROUPS: NavGroup[] = [
     label: "Reports",
     icon: <BarChart3 className="w-[18px] h-[18px]" />,
     items: [
-      { label: "System Usage", to: "/reports/usage", permission: "System Usage" },
-      { label: "Daily Revenue", to: "/reports/daily-revenue", permission: "Daily Revenue" },
-      { label: "Monthly Revenue", to: "/reports/monthly-revenue", permission: "Monthly Revenue" },
-      { label: "Snacks Report", to: "/reports/snacks", permission: "Snacks Sales" },
-      { label: "Activity Timeline", to: "/reports/timeline", permission: "Activity Timeline" },
-      { label: "Expenses", to: "/reports/expenses", permission: "Expense Tracker" },
+      {
+        label: "System Usage",
+        to: "/reports/usage",
+        permission: "System Usage",
+      },
+      {
+        label: "Daily Revenue",
+        to: "/reports/daily-revenue",
+        permission: "Daily Revenue",
+      },
+      {
+        label: "Monthly Revenue",
+        to: "/reports/monthly-revenue",
+        permission: "Monthly Revenue",
+      },
+      {
+        label: "Snacks Report",
+        to: "/reports/snacks",
+        permission: "Snacks Sales",
+      },
+      {
+        label: "Activity Timeline",
+        to: "/reports/timeline",
+        permission: "Activity Timeline",
+      },
+      {
+        label: "Expenses",
+        to: "/reports/expenses",
+        permission: "Expense Tracker",
+      },
     ],
   },
   {
@@ -103,18 +171,25 @@ const NAV_GROUPS: NavGroup[] = [
     icon: <Trophy className="w-[18px] h-[18px]" />,
     to: "/tournaments",
   },
+  {
+    id: "neon-usage",
+    label: "Neon DB Usage",
+    icon: <Database className="w-[18px] h-[18px]" />,
+    to: "/admin/neon-usage",
+    ownerOnly: true,
+  },
 ];
 
 export default function Layout() {
   const location = useLocation();
   const { user, logout, hasPermission } = useAuth();
   const [collapsed, setCollapsed] = useState(false);
+  const [pwModalOpen, setPwModalOpen] = useState(false);
   const [dark, setDark] = useState(() => {
     const saved = localStorage.getItem("theme");
     return saved ? saved === "dark" : true;
   });
   const [openGroup, setOpenGroup] = useState<string>("shop-setup");
-  const [now, setNow] = useState(() => new Date());
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
@@ -122,18 +197,14 @@ export default function Layout() {
   }, [dark]);
 
   useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 1000);
-    return () => clearInterval(timer);
-  }, []);
-
-  useEffect(() => {
     const matched = NAV_GROUPS.find((g) =>
-      g.items?.some((item) => location.pathname.startsWith(item.to))
+      g.items?.some((item) => location.pathname.startsWith(item.to)),
     );
     if (matched) setOpenGroup(matched.id);
   }, [location.pathname]);
 
   const visibleGroups = NAV_GROUPS.map((g) => {
+    if (g.ownerOnly && !user?.isOwner) return null;
     if (g.items) {
       const filtered = g.items.filter((item) => hasPermission(item.permission));
       return filtered.length > 0 ? { ...g, items: filtered } : null;
@@ -193,10 +264,16 @@ export default function Layout() {
                     {({ isActive }) => (
                       <>
                         <span className="flex items-center gap-2.5 min-w-0">
-                          <span className={isActive ? "text-[#818cf8]" : "text-slate-400"}>
+                          <span
+                            className={
+                              isActive ? "text-[#818cf8]" : "text-slate-400"
+                            }
+                          >
                             {group.icon}
                           </span>
-                          {!collapsed && <span className="truncate">{group.label}</span>}
+                          {!collapsed && (
+                            <span className="truncate">{group.label}</span>
+                          )}
                         </span>
                         {!collapsed && isActive && (
                           <span className="w-2 h-2 rounded-full bg-[#818cf8] shadow-[0_0_8px_#818cf8]" />
@@ -220,7 +297,9 @@ export default function Layout() {
                   >
                     <span className="flex items-center gap-2.5 min-w-0">
                       <span className="text-slate-400">{group.icon}</span>
-                      {!collapsed && <span className="truncate">{group.label}</span>}
+                      {!collapsed && (
+                        <span className="truncate">{group.label}</span>
+                      )}
                     </span>
                     {!collapsed &&
                       (isOpen ? (
@@ -249,7 +328,8 @@ export default function Layout() {
                                 <span
                                   className="w-[7px] h-[7px] rounded-full bg-[#818cf8] shrink-0"
                                   style={{
-                                    boxShadow: "0 0 0 3px #0b1020, 0 0 10px #818cf8cc",
+                                    boxShadow:
+                                      "0 0 0 3px #0b1020, 0 0 10px #818cf8cc",
                                   }}
                                 />
                               )}
@@ -283,17 +363,34 @@ export default function Layout() {
               </div>
             )}
           </div>
-          <button
-            type="button"
-            onClick={logout}
-            title="Logout"
-            aria-label="Logout"
-            className="p-1.5 rounded-md text-slate-400 hover:text-white hover:bg-white/[0.08] transition-colors shrink-0"
-          >
-            <LogOut className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1 shrink-0">
+            {!collapsed && (
+              <button
+                type="button"
+                onClick={() => setPwModalOpen(true)}
+                title="Change password"
+                aria-label="Change password"
+                className="p-1.5 rounded-md text-slate-400 hover:text-white hover:bg-white/[0.08] transition-colors shrink-0"
+              >
+                <KeyRound className="w-4 h-4" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={logout}
+              title="Logout"
+              aria-label="Logout"
+              className="p-1.5 rounded-md text-slate-400 hover:text-white hover:bg-white/[0.08] transition-colors shrink-0"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       </aside>
+      <ChangePasswordModal
+        open={pwModalOpen}
+        onClose={() => setPwModalOpen(false)}
+      />
 
       {/* Main Workspace */}
       <div className="flex-1 min-w-0 flex flex-col canvas-grid-light">
@@ -313,40 +410,21 @@ export default function Layout() {
             </h1>
           </div>
 
-          {/* Right 36px (h-9) Pills */}
+          {/* Right 36px (h-9) Controls */}
           <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              title="Watch demo video"
-              className="w-9 h-9 rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 flex items-center justify-center text-rose-600 hover:bg-rose-50 dark:hover:bg-gray-600"
-            >
-              <PlayCircle className="w-[18px] h-[18px]" />
-            </button>
             <button
               type="button"
               onClick={() => setDark((d) => !d)}
               aria-label="Toggle theme"
               className="w-9 h-9 rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 flex items-center justify-center text-gray-600 dark:text-amber-300 hover:bg-gray-100 dark:hover:bg-gray-600"
             >
-              {dark ? <Sun className="w-[18px] h-[18px]" /> : <Moon className="w-[18px] h-[18px]" />}
+              {dark ? (
+                <Sun className="w-[18px] h-[18px]" />
+              ) : (
+                <Moon className="w-[18px] h-[18px]" />
+              )}
             </button>
-            <button
-              type="button"
-              title="Luna AI Assistant (Coming in Phase 4)"
-              className="relative w-9 h-9 rounded-lg bg-indigo-600 border border-indigo-400/40 flex items-center justify-center text-white hover:opacity-95 shadow-sm"
-            >
-              <Sparkles className="w-[18px] h-[18px]" />
-              <span className="w-2 h-2 rounded-full bg-emerald-400 absolute -top-0.5 -right-0.5 ring-2 ring-white dark:ring-gray-800" />
-            </button>
-            <div className="hidden sm:flex h-9 px-3 rounded-lg bg-amber-50 border border-amber-200 items-center gap-1.5 text-amber-700">
-              <Clock className="w-3.5 h-3.5" />
-              <span className="text-[12px] font-bold whitespace-nowrap">30 Days</span>
-            </div>
-            <div className="hidden md:flex h-9 px-2.5 rounded-lg border border-gray-200 dark:border-gray-600 bg-gradient-to-br from-gray-50 to-gray-100 dark:from-gray-700 dark:to-gray-800 items-center text-right shadow-sm">
-              <span className="text-[12px] font-semibold tabular-nums whitespace-nowrap text-gray-800 dark:text-gray-100">
-                {now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}
-              </span>
-            </div>
+            <LiveClock />
           </div>
         </header>
 

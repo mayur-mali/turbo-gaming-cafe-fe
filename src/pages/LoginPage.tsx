@@ -8,7 +8,7 @@ export default function LoginPage() {
   const { login } = useAuth();
   const { notify } = useToast();
   const navigate = useNavigate();
-  const [username, setUsername] = useState("owner");
+  const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -53,7 +53,7 @@ export default function LoginPage() {
                 required
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder="owner or staff username"
+                placeholder="Enter username"
                 className="w-full pl-9 pr-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-900 text-sm"
               />
             </div>
@@ -84,15 +84,6 @@ export default function LoginPage() {
             {submitting ? "Signing in..." : "Sign In"}
           </button>
         </form>
-
-        <div className="rounded-lg bg-slate-50 dark:bg-gray-900/70 border border-gray-200 dark:border-gray-700 p-3 text-[11.5px] text-gray-500 dark:text-gray-400 space-y-1">
-          <div className="font-semibold text-gray-700 dark:text-gray-200">Default Owner Login</div>
-          <div>
-            Username: <code className="font-mono text-indigo-600 dark:text-indigo-400">owner</code>{" "}
-            · Password:{" "}
-            <code className="font-mono text-indigo-600 dark:text-indigo-400">admin123</code>
-          </div>
-        </div>
       </div>
     </div>
   );

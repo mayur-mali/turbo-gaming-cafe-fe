@@ -15,6 +15,8 @@ import {
   Settings,
   CreditCard,
   Check,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
 import { apiFetch, formatCurrency, getCached, getWsUrl } from "../lib/api";
 import { InvoiceTicket } from "../components/InvoiceTicket";
@@ -216,11 +218,11 @@ function calcLiveBreakdown(
         Math.max(0, effectiveMin - maxLvl) / intervalMin,
       );
       units = 1 + extraUnits;
-      gaming = maxPrice + extraUnits * (hourly * (intervalMin / 60));
+      gaming = maxPrice + extraUnits * hourly;
     }
   } else {
     units = Math.max(1, Math.ceil(effectiveMin / intervalMin));
-    gaming = units * (hourly * (intervalMin / 60));
+    gaming = units * hourly;
   }
 
   const accHours = Math.max(1, Math.ceil(elapsedSec / 3600));
@@ -245,6 +247,69 @@ function calcLiveBreakdown(
   };
 }
 
+function playChime() {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext })
+        .webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    [523.25, 659.25, 783.99].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, now + i * 0.14);
+      gain.gain.setValueAtTime(0.001, now + i * 0.14);
+      gain.gain.exponentialRampToValueAtTime(0.18, now + i * 0.14 + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.14 + 0.35);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + i * 0.14);
+      osc.stop(now + i * 0.14 + 0.36);
+    });
+  } catch {}
+}
+
+const speechQueue: string[] = [];
+let isProcessingSpeech = false;
+
+function processSpeechQueue() {
+  if (isProcessingSpeech || speechQueue.length === 0) return;
+  const text = speechQueue.shift()!;
+  isProcessingSpeech = true;
+  playChime();
+  try {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      const msg = new SpeechSynthesisUtterance(text);
+      msg.lang = "en-IN";
+      msg.rate = 0.98;
+      const done = () => {
+        setTimeout(() => {
+          isProcessingSpeech = false;
+          processSpeechQueue();
+        }, 400);
+      };
+      msg.onend = done;
+      msg.onerror = done;
+      window.speechSynthesis.speak(msg);
+      return;
+    }
+  } catch {}
+  setTimeout(() => {
+    isProcessingSpeech = false;
+    processSpeechQueue();
+  }, 600);
+}
+
+function announceSessionCompleted(stationName: string, minutes: number) {
+  const phrase = `${stationName} is completed, ${minutes} minutes session`;
+  // Queue 2 announcements for each completed session so simultaneous completions play one by one
+  speechQueue.push(phrase, phrase);
+  processSpeechQueue();
+}
+
 export default function DashboardPage() {
   const { notify } = useToast();
   const [state, setState] = useState<DashboardState | null>(() =>
@@ -252,11 +317,134 @@ export default function DashboardPage() {
   );
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [hideRev, setHideRev] = useState(true);
+  const [voiceMuted, setVoiceMuted] = useState(
+    () => localStorage.getItem("voice_alerts_muted") === "true",
+  );
+  const voiceMutedRef = useRef(voiceMuted);
+  useEffect(() => {
+    voiceMutedRef.current = voiceMuted;
+    localStorage.setItem("voice_alerts_muted", String(voiceMuted));
+  }, [voiceMuted]);
   const [openDetails, setOpenDetails] = useState<Record<number, boolean>>({});
   const [openCustomer, setOpenCustomer] = useState<Record<number, boolean>>({});
   const [stopTimerOn, setStopTimerOn] = useState<Record<number, boolean>>({});
   const [stopTimers, setStopTimers] = useState<Record<number, string>>({});
   const autoStoppedRef = useRef<Set<number>>(new Set());
+  const lastLocalMutationRef = useRef<number>(0);
+
+  const patchState = (updater: (prev: DashboardState) => DashboardState) => {
+    setState((prev) => (prev ? updater(prev) : prev));
+  };
+
+  const clearStopTimer = (resourceId?: number) => {
+    if (!resourceId) return;
+    setStopTimerOn((prev) => {
+      if (!prev[resourceId]) return prev;
+      const next = { ...prev };
+      delete next[resourceId];
+      return next;
+    });
+    setStopTimers((prev) => {
+      if (!(resourceId in prev)) return prev;
+      const next = { ...prev };
+      delete next[resourceId];
+      return next;
+    });
+  };
+
+  const applySessionDelta = (
+    action: string,
+    session?: Session,
+    resetInfo?: { sessionId?: number; resourceId?: number },
+  ) => {
+    if (action === "done" && session?.resource_id) {
+      clearStopTimer(session.resource_id);
+    }
+    if (action === "reset" && resetInfo?.resourceId) {
+      clearStopTimer(resetInfo.resourceId);
+      if (resetInfo.sessionId) {
+        setSelectedIds((ids) => ids.filter((id) => id !== resetInfo.sessionId));
+      }
+    }
+    patchState((prev) => {
+      if (action === "start" && session) {
+        return {
+          ...prev,
+          activeSessions: [
+            ...prev.activeSessions.filter((x) => x.id !== session.id),
+            session,
+          ],
+          resources: prev.resources.map((r) =>
+            r.id === session.resource_id ? { ...r, status: "Running" } : r,
+          ),
+        };
+      }
+      if ((action === "pause" || action === "resume") && session) {
+        return {
+          ...prev,
+          activeSessions: prev.activeSessions.map((x) =>
+            x.id === session.id ? { ...x, ...session } : x,
+          ),
+          resources: prev.resources.map((r) =>
+            r.id === session.resource_id ? { ...r, status: session.status } : r,
+          ),
+        };
+      }
+      if (action === "done" && session) {
+        return {
+          ...prev,
+          activeSessions: prev.activeSessions.filter(
+            (x) => x.id !== session.id,
+          ),
+          pendingBilling: [
+            session,
+            ...prev.pendingBilling.filter((x) => x.id !== session.id),
+          ],
+          resources: prev.resources.map((r) =>
+            r.id === session.resource_id ? { ...r, status: "Idle" } : r,
+          ),
+        };
+      }
+      if (action === "continue" && session) {
+        return {
+          ...prev,
+          pendingBilling: prev.pendingBilling.filter(
+            (x) => x.id !== session.id,
+          ),
+          activeSessions: [
+            ...prev.activeSessions.filter((x) => x.id !== session.id),
+            session,
+          ],
+          resources: prev.resources.map((r) =>
+            r.id === session.resource_id ? { ...r, status: "Running" } : r,
+          ),
+        };
+      }
+      if (action === "reset" && resetInfo?.sessionId) {
+        return {
+          ...prev,
+          activeSessions: prev.activeSessions.filter(
+            (x) => x.id !== resetInfo.sessionId,
+          ),
+          pendingBilling: prev.pendingBilling.filter(
+            (x) => x.id !== resetInfo.sessionId,
+          ),
+          resources: prev.resources.map((r) =>
+            r.id === resetInfo.resourceId ? { ...r, status: "Idle" } : r,
+          ),
+        };
+      }
+      if (action === "details" && session) {
+        return {
+          ...prev,
+          activeSessions: prev.activeSessions.map((x) =>
+            x.id === session.id ? { ...x, ...session } : x,
+          ),
+        };
+      }
+      return prev;
+    });
+  };
 
   // Billing Panel state
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
@@ -338,7 +526,28 @@ export default function DashboardPage() {
     ws.onmessage = (ev) => {
       try {
         const msg = JSON.parse(ev.data);
-        if (msg.type === "dashboard:update") loadState();
+        if (msg.type === "dashboard:update") {
+          // Ignore self-echoed events shortly after our own mutation
+          if (Date.now() - lastLocalMutationRef.current < 1500) return;
+          if (
+            msg.action &&
+            ["start", "pause", "resume", "done", "continue", "reset"].includes(
+              msg.action,
+            )
+          ) {
+            applySessionDelta(msg.action, msg.session, {
+              sessionId: msg.sessionId,
+              resourceId: msg.resourceId,
+            });
+            if (msg.action === "done" && msg.session?.id) {
+              setSelectedIds((ids) =>
+                ids.includes(msg.session.id) ? ids : [msg.session.id, ...ids],
+              );
+            }
+          } else {
+            loadState();
+          }
+        }
       } catch {}
     };
 
@@ -366,12 +575,29 @@ export default function DashboardPage() {
         getElapsedSec(s, nowMs) >= s.stop_after_min * 60
       ) {
         autoStoppedRef.current.add(s.id);
-        apiFetch(`/api/dashboard/sessions/${s.id}/done`, { method: "POST" })
-          .then(() => {
-            notify("Timer reached limit — moved to Billing");
-            loadState();
+        const stationName =
+          state.resources.find((r) => r.id === s.resource_id)?.name ||
+          `Station ${s.resource_id}`;
+        const limitMin = s.stop_after_min;
+        lastLocalMutationRef.current = Date.now();
+        apiFetch<Session>(`/api/dashboard/sessions/${s.id}/done`, {
+          method: "POST",
+        })
+          .then((billingRow) => {
+            applySessionDelta("done", billingRow);
+            setSelectedIds((ids) =>
+              ids.includes(billingRow.id) ? ids : [billingRow.id, ...ids],
+            );
+            notify(
+              `${stationName} completed (${limitMin} min) — moved to Billing`,
+            );
+            if (!voiceMutedRef.current) {
+              announceSessionCompleted(stationName, limitMin);
+            }
           })
-          .catch(() => {});
+          .catch(() => {
+            autoStoppedRef.current.delete(s.id);
+          });
       }
     }
   }, [nowMs, state]);
@@ -392,7 +618,8 @@ export default function DashboardPage() {
     const mins = stopTimerOn[resourceId]
       ? Number(stopTimers[resourceId] || 60)
       : 0;
-    await apiFetch("/api/dashboard/sessions/start", {
+    lastLocalMutationRef.current = Date.now();
+    const created = await apiFetch<Session>("/api/dashboard/sessions/start", {
       method: "POST",
       body: JSON.stringify({
         resource_id: resourceId,
@@ -400,17 +627,22 @@ export default function DashboardPage() {
         stop_after_min: mins > 0 ? mins : null,
       }),
     });
+    applySessionDelta("start", created);
     notify("Session started");
-    loadState();
   };
 
   const pauseOrResume = async (s: Session) => {
     const ep = s.status === "Paused" ? "resume" : "pause";
-    await apiFetch(`/api/dashboard/sessions/${s.id}/${ep}`, { method: "POST" });
-    loadState();
+    lastLocalMutationRef.current = Date.now();
+    const updated = await apiFetch<Session>(
+      `/api/dashboard/sessions/${s.id}/${ep}`,
+      { method: "POST" },
+    );
+    applySessionDelta(ep, updated);
   };
 
   const markDone = async (s: Session) => {
+    lastLocalMutationRef.current = Date.now();
     const draft = custDrafts[s.id];
     if (
       draft &&
@@ -425,25 +657,44 @@ export default function DashboardPage() {
         }),
       });
     }
-    await apiFetch(`/api/dashboard/sessions/${s.id}/done`, { method: "POST" });
+    const billingRow = await apiFetch<Session>(
+      `/api/dashboard/sessions/${s.id}/done`,
+      { method: "POST" },
+    );
+    applySessionDelta("done", billingRow);
+    setSelectedIds((ids) =>
+      ids.includes(billingRow.id) ? ids : [billingRow.id, ...ids],
+    );
     notify("Moved to Billing");
-    loadState();
   };
 
   const resetSession = async (s: Session) => {
-    if (!confirm("Reset this station without billing?")) return;
+    const label =
+      s.status === "Billing"
+        ? "Remove this session from Billing without generating an invoice?"
+        : "Reset this station without billing?";
+    if (!confirm(label)) return;
+    lastLocalMutationRef.current = Date.now();
     await apiFetch(`/api/dashboard/sessions/${s.id}/reset`, { method: "POST" });
-    notify("Station reset");
-    loadState();
+    applySessionDelta("reset", undefined, {
+      sessionId: s.id,
+      resourceId: s.resource_id,
+    });
+    notify(s.status === "Billing" ? "Removed from Billing" : "Station reset");
   };
 
   const continueSession = async (s: Session) => {
     try {
-      await apiFetch(`/api/dashboard/sessions/${s.id}/continue`, {
-        method: "POST",
-      });
+      lastLocalMutationRef.current = Date.now();
+      const restored = await apiFetch<Session>(
+        `/api/dashboard/sessions/${s.id}/continue`,
+        {
+          method: "POST",
+        },
+      );
+      applySessionDelta("continue", restored);
+      setSelectedIds((ids) => ids.filter((id) => id !== restored.id));
       notify("Session restored to station");
-      loadState();
     } catch (e: unknown) {
       notify((e as Error).message, "error");
     }
@@ -453,11 +704,15 @@ export default function DashboardPage() {
     s: Session,
     patch: Record<string, unknown>,
   ) => {
-    await apiFetch(`/api/dashboard/sessions/${s.id}/details`, {
-      method: "POST",
-      body: JSON.stringify(patch),
-    });
-    loadState();
+    lastLocalMutationRef.current = Date.now();
+    const updated = await apiFetch<Session>(
+      `/api/dashboard/sessions/${s.id}/details`,
+      {
+        method: "POST",
+        body: JSON.stringify(patch),
+      },
+    );
+    applySessionDelta("details", updated);
   };
 
   const selectedBills = (state?.pendingBilling || []).filter((b) =>
@@ -594,410 +849,499 @@ export default function DashboardPage() {
   return (
     <div className="grid grid-cols-1 lg:grid-cols-[1fr_354px] gap-4 lg:gap-6 items-start">
       {/* Left Column: Fluid Stations Grid */}
-      <section
-        aria-label="Gaming Stations"
-        className="order-2 lg:order-1 grid grid-cols-1 sm:grid-cols-[repeat(auto-fill,minmax(256px,1fr))] gap-3 sm:gap-4"
-      >
-        {state.resources.map((r) => {
-          const s = sessionByResource.get(r.id);
-          const gt = gameTypeMap.get(r.game_type_id);
-          const elapsed = s ? getElapsedSec(s, nowMs) : 0;
-          const breakdown = s ? calcLiveBreakdown(gt, s, elapsed) : null;
-          const liveCost = breakdown ? breakdown.total : 0;
-          const maxPlayers = Math.max(
-            1,
-            Number(gt?.day_pricing_json?.players || 1),
-          );
-          const isRunning = s?.status === "Running";
-          const isPaused = s?.status === "Paused";
-          const isExpanded = Boolean(openDetails[r.id]);
-          const stopChecked = s
-            ? Boolean(s.stop_after_min)
-            : Boolean(stopTimerOn[r.id]);
+      <div className="order-2 lg:order-1 flex flex-col gap-3">
+        <div className="flex items-center justify-end gap-2">
+          <button
+            type="button"
+            onClick={() => setVoiceMuted((m) => !m)}
+            title={
+              voiceMuted
+                ? "Unmute session completion voice alert"
+                : "Mute session completion voice alert"
+            }
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors ${
+              voiceMuted
+                ? "border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-500 dark:text-gray-400"
+                : "border-emerald-200 dark:border-emerald-700/60 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300"
+            }`}
+          >
+            {voiceMuted ? (
+              <VolumeX className="w-3.5 h-3.5" />
+            ) : (
+              <Volume2 className="w-3.5 h-3.5" />
+            )}
+            Voice alert {voiceMuted ? "off" : "on"}
+          </button>
+        </div>
+        <section
+          aria-label="Gaming Stations"
+          className="grid grid-cols-1 sm:grid-cols-[repeat(auto-fill,minmax(256px,1fr))] gap-3 sm:gap-4"
+        >
+          {state.resources.map((r) => {
+            const s = sessionByResource.get(r.id);
+            const gt = gameTypeMap.get(r.game_type_id);
+            const elapsed = s ? getElapsedSec(s, nowMs) : 0;
+            const breakdown = s ? calcLiveBreakdown(gt, s, elapsed) : null;
+            const liveCost = breakdown ? breakdown.total : 0;
+            const maxPlayers = Math.max(
+              1,
+              Number(gt?.day_pricing_json?.players || 1),
+            );
+            const isRunning = s?.status === "Running";
+            const isPaused = s?.status === "Paused";
+            const isExpanded = Boolean(openDetails[r.id]);
+            const stopChecked = s
+              ? Boolean(s.stop_after_min)
+              : Boolean(stopTimerOn[r.id]);
 
-          return (
-            <div key={r.id} className="flex flex-col gap-1.5">
-              {/* Top Stop timer Toggle Row */}
-              <div className="flex items-center justify-end gap-1.5 w-full px-1">
-                {!s && stopChecked && (
-                  <input
-                    type="number"
-                    min="1"
-                    placeholder="60m"
-                    value={stopTimers[r.id] ?? "60"}
-                    onChange={(e) =>
-                      setStopTimers((p) => ({ ...p, [r.id]: e.target.value }))
-                    }
-                    className="w-12 px-1.5 py-0.5 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-[11px] tabular-nums"
-                  />
-                )}
-                <span className="text-[11px] font-semibold text-gray-600 dark:text-gray-300">
-                  Stop timer
-                </span>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={stopChecked}
-                  disabled={Boolean(s)}
-                  onClick={() =>
-                    setStopTimerOn((p) => ({ ...p, [r.id]: !p[r.id] }))
-                  }
-                  className={`h-4 w-7 rounded-full p-0.5 flex items-center transition-colors ${
-                    stopChecked
-                      ? "bg-emerald-600 justify-end"
-                      : "bg-gray-300 dark:bg-gray-700 justify-start"
-                  } ${s ? "opacity-70 cursor-not-allowed" : "cursor-pointer"}`}
-                >
-                  <span className="w-3 h-3 rounded-full bg-white shadow-sm" />
-                </button>
-              </div>
-
-              {/* Station Card */}
-              <article
-                className={`bg-white dark:bg-gray-800 rounded-2xl p-4 border transition-all duration-300 flex flex-col ${
-                  isRunning
-                    ? "border-emerald-300 dark:border-emerald-500/70 ring-4 ring-emerald-500/10 shadow-[0_14px_30px_-18px_rgba(5,150,105,0.45)]"
-                    : isPaused
-                      ? "border-amber-300 dark:border-amber-400/60 shadow-sm"
-                      : "border-slate-200/80 dark:border-gray-700 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_10px_24px_-20px_rgba(15,23,42,0.35)]"
-                }`}
-              >
-                {/* Header */}
-                <header className="flex items-center justify-between gap-2 mb-3">
-                  <div className="flex items-center gap-2 min-w-0">
-                    {isPaused ? (
-                      <span className="px-1.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-semibold shrink-0">
-                        Paused
-                      </span>
-                    ) : (
-                      <span
-                        className={`w-2 h-2 rounded-full shrink-0 ${
-                          isRunning
-                            ? "bg-emerald-500 animate-pulse"
-                            : "bg-gray-400 dark:bg-gray-500"
-                        }`}
-                      />
-                    )}
-                    <h3 className="text-[13px] font-semibold text-gray-900 dark:text-white truncate leading-tight">
-                      {r.name} - {r.game_type_name}
-                    </h3>
-                  </div>
-                  {s && (
-                    <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums shrink-0">
-                      Start: {formatShortTime(s.started_at)}
-                    </span>
+            return (
+              <div key={r.id} className="flex flex-col gap-1.5">
+                {/* Top Stop timer Toggle Row (editable both before & during active session) */}
+                <div className="flex items-center justify-end gap-1.5 w-full px-1">
+                  {stopChecked && (
+                    <input
+                      type="number"
+                      min="1"
+                      placeholder="60m"
+                      value={
+                        stopTimers[r.id] !== undefined
+                          ? stopTimers[r.id]
+                          : s?.stop_after_min
+                            ? String(s.stop_after_min)
+                            : "60"
+                      }
+                      onChange={(e) =>
+                        setStopTimers((p) => ({ ...p, [r.id]: e.target.value }))
+                      }
+                      onBlur={async () => {
+                        if (!s) return;
+                        const mins = Math.max(
+                          1,
+                          Number(stopTimers[r.id] ?? s.stop_after_min ?? 60),
+                        );
+                        if (mins === Number(s.stop_after_min || 0)) return;
+                        try {
+                          await updateSessionDetails(s, {
+                            stop_after_min: mins,
+                          });
+                          notify(`Stop timer updated to ${mins} min`);
+                        } catch (e: unknown) {
+                          notify((e as Error).message, "error");
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          (e.currentTarget as HTMLInputElement).blur();
+                        }
+                      }}
+                      title={
+                        s
+                          ? "Edit stop timer minutes (press Enter or click away to save)"
+                          : "Stop timer minutes"
+                      }
+                      className="w-14 px-1.5 py-0.5 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-[11px] tabular-nums"
+                    />
                   )}
-                </header>
+                  <span className="text-[11px] font-semibold text-gray-600 dark:text-gray-300">
+                    Stop timer
+                  </span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={stopChecked}
+                    onClick={async () => {
+                      if (!s) {
+                        setStopTimerOn((p) => ({ ...p, [r.id]: !p[r.id] }));
+                        return;
+                      }
+                      const nextOn = !stopChecked;
+                      const mins = Math.max(
+                        1,
+                        Number(stopTimers[r.id] ?? s.stop_after_min ?? 60),
+                      );
+                      try {
+                        if (nextOn) {
+                          setStopTimers((p) => ({
+                            ...p,
+                            [r.id]: String(mins),
+                          }));
+                          await updateSessionDetails(s, {
+                            stop_after_min: mins,
+                          });
+                          notify(`Stop timer set to ${mins} min`);
+                        } else {
+                          await updateSessionDetails(s, {
+                            stop_after_min: null,
+                          });
+                          notify("Stop timer turned off");
+                        }
+                      } catch (e: unknown) {
+                        notify((e as Error).message, "error");
+                      }
+                    }}
+                    className={`h-4 w-7 rounded-full p-0.5 flex items-center transition-colors cursor-pointer ${
+                      stopChecked
+                        ? "bg-emerald-600 justify-end"
+                        : "bg-gray-300 dark:bg-gray-700 justify-start"
+                    }`}
+                  >
+                    <span className="w-3 h-3 rounded-full bg-white shadow-sm" />
+                  </button>
+                </div>
 
-                {/* Timer Well */}
-                <div
-                  className={`rounded-xl px-4 py-2.5 mb-3 border flex items-center justify-between ${
+                {/* Station Card */}
+                <article
+                  className={`bg-white dark:bg-gray-800 rounded-2xl p-4 border transition-all duration-300 flex flex-col ${
                     isRunning
-                      ? "bg-emerald-50/70 border-emerald-100 dark:bg-emerald-500/15 dark:border-emerald-500/40"
-                      : "bg-slate-50 border-slate-100 dark:bg-gray-900/40 dark:border-gray-700"
+                      ? "border-emerald-300 dark:border-emerald-500/70 ring-4 ring-emerald-500/10 shadow-[0_14px_30px_-18px_rgba(5,150,105,0.45)]"
+                      : isPaused
+                        ? "border-amber-300 dark:border-amber-400/60 shadow-sm"
+                        : "border-slate-200/80 dark:border-gray-700 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_10px_24px_-20px_rgba(15,23,42,0.35)]"
                   }`}
                 >
-                  <span
-                    className={`text-2xl font-bold tabular-nums tracking-tight ${
-                      isRunning
-                        ? "text-emerald-900 dark:text-white"
-                        : isPaused
-                          ? "text-amber-600 dark:text-amber-300"
-                          : "text-slate-900 dark:text-gray-400"
-                    }`}
-                  >
-                    {formatHMS(elapsed)}
-                  </span>
-                  {s && (
-                    <button
-                      type="button"
-                      title="Edit timer"
-                      onClick={() => {
-                        const h = Math.floor(elapsed / 3600);
-                        const m = Math.floor((elapsed % 3600) / 60);
-                        const sec = elapsed % 60;
-                        setEditTimerModal({
-                          sessionId: s.id,
-                          stationName: r.name,
-                          hh: String(h).padStart(2, "0"),
-                          mm: String(m).padStart(2, "0"),
-                          ss: String(sec).padStart(2, "0"),
-                        });
-                      }}
-                      className="w-7 h-7 rounded-full bg-white/80 dark:bg-gray-700/80 border border-gray-200 dark:border-gray-600 flex items-center justify-center text-gray-500 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white"
-                    >
-                      <Pencil className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-
-                {/* 4-Button Control Bar */}
-                <div className="grid grid-flow-col auto-cols-fr gap-1 mb-2">
-                  {!s ? (
-                    <button
-                      type="button"
-                      onClick={() => startSession(r.id)}
-                      className="h-7 px-2 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white border border-indigo-600 text-[11.5px] font-semibold leading-none"
-                    >
-                      Start
-                    </button>
-                  ) : isPaused ? (
-                    <button
-                      type="button"
-                      onClick={() => pauseOrResume(s)}
-                      className="h-7 px-2 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11.5px] font-semibold leading-none"
-                    >
-                      Resume
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled
-                      className="h-7 px-2 rounded-md bg-slate-100 dark:bg-gray-700/60 text-slate-400 dark:text-gray-500 border border-slate-200 dark:border-gray-600 text-[11.5px] font-semibold leading-none cursor-not-allowed"
-                    >
-                      Start
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    disabled={!s || isPaused}
-                    onClick={() => s && pauseOrResume(s)}
-                    className={`h-7 px-2 rounded-md text-[11.5px] font-semibold leading-none border ${
-                      isRunning
-                        ? "bg-slate-800 hover:bg-slate-900 text-white border-slate-800 dark:bg-gray-900 dark:border-gray-600"
-                        : "bg-slate-100 dark:bg-gray-700/60 text-slate-400 dark:text-gray-500 border-slate-200 dark:border-gray-600 cursor-not-allowed"
-                    }`}
-                  >
-                    Pause
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={!s}
-                    onClick={() => s && markDone(s)}
-                    className={`h-7 px-2 rounded-md text-[11.5px] font-semibold leading-none ${
-                      s
-                        ? "bg-emerald-600 hover:bg-emerald-700 text-white"
-                        : "bg-slate-100 dark:bg-gray-700/60 text-slate-400 dark:text-gray-500 border border-slate-200 dark:border-gray-600 cursor-not-allowed"
-                    }`}
-                  >
-                    Done
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={!s}
-                    onClick={() => s && resetSession(s)}
-                    className={`h-7 px-2 rounded-md text-[11.5px] font-semibold leading-none border ${
-                      s
-                        ? "bg-white dark:bg-gray-700 hover:bg-slate-50 dark:hover:bg-gray-600 text-slate-700 dark:text-gray-200 border-slate-200 dark:border-gray-600"
-                        : "bg-white/60 dark:bg-gray-700/40 text-slate-400 dark:text-gray-500 border-slate-200 dark:border-gray-600 cursor-not-allowed"
-                    }`}
-                  >
-                    Reset
-                  </button>
-                </div>
-
-                {/* Collapsible 1P Details Pill */}
-                <button
-                  type="button"
-                  disabled={!s}
-                  onClick={() =>
-                    setOpenDetails((p) => ({ ...p, [r.id]: !isExpanded }))
-                  }
-                  className="w-full h-[30.5px] flex items-center justify-between gap-2 mt-1 px-2 rounded-md bg-gray-50 dark:bg-gray-900/50 hover:bg-gray-100 dark:hover:bg-gray-700 border border-gray-100 dark:border-gray-700 text-[11px] font-semibold text-gray-600 dark:text-gray-300 mb-2 disabled:opacity-80"
-                >
-                  <span>
-                    <span className="text-indigo-600 dark:text-indigo-400 font-bold">
-                      {s ? `${s.players}P` : "1P"}
-                    </span>{" "}
-                    Details · ₹
-                    {Number(breakdown?.hourly ?? r.base_rate_per_hr).toFixed(2)}
-                    /hr
-                  </span>
-                  {isExpanded ? (
-                    <ChevronUp className="w-3.5 h-3.5" />
-                  ) : (
-                    <ChevronDown className="w-3.5 h-3.5" />
-                  )}
-                </button>
-
-                {/* Expanded Details */}
-                {s && isExpanded && (
-                  <div className="rounded-md bg-gray-50 dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 p-2.5 mb-2 space-y-2 text-[11.5px]">
-                    <div className="flex items-center justify-between">
-                      <span className="text-gray-500 font-medium">Players</span>
-                      <div className="flex gap-1">
-                        {Array.from(
-                          { length: maxPlayers },
-                          (_, i) => i + 1,
-                        ).map((n) => (
-                          <button
-                            key={n}
-                            type="button"
-                            onClick={() =>
-                              updateSessionDetails(s, { players: n })
-                            }
-                            className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
-                              s.players === n
-                                ? "bg-indigo-600 text-white"
-                                : "bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700"
-                            }`}
-                          >
-                            {n}P
-                          </button>
-                        ))}
-                      </div>
+                  {/* Header */}
+                  <header className="flex items-center justify-between gap-2 mb-3">
+                    <div className="flex items-center gap-2 min-w-0">
+                      {isPaused ? (
+                        <span className="px-1.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-semibold shrink-0">
+                          Paused
+                        </span>
+                      ) : (
+                        <span
+                          className={`w-2 h-2 rounded-full shrink-0 ${
+                            isRunning
+                              ? "bg-emerald-500 animate-pulse"
+                              : "bg-gray-400 dark:bg-gray-500"
+                          }`}
+                        />
+                      )}
+                      <h3 className="text-[13px] font-semibold text-gray-900 dark:text-white truncate leading-tight">
+                        {r.name} - {r.game_type_name}
+                      </h3>
                     </div>
+                    {s && (
+                      <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums shrink-0">
+                        Start: {formatShortTime(s.started_at)}
+                      </span>
+                    )}
+                  </header>
 
-                    {gt?.accessories_json?.length ? (
-                      <div className="pt-1.5 border-t border-gray-200 dark:border-gray-700">
-                        <div className="text-[10.5px] text-gray-500 mb-1">
-                          Accessories
-                        </div>
-                        <div className="flex flex-wrap gap-1">
-                          {gt.accessories_json.map((acc) => (
+                  {/* Timer Well */}
+                  <div
+                    className={`rounded-xl px-4 py-2.5 mb-3 border flex items-center justify-between ${
+                      isRunning
+                        ? "bg-emerald-50/70 border-emerald-100 dark:bg-emerald-500/15 dark:border-emerald-500/40"
+                        : "bg-slate-50 border-slate-100 dark:bg-gray-900/40 dark:border-gray-700"
+                    }`}
+                  >
+                    <span
+                      className={`text-2xl font-bold tabular-nums tracking-tight ${
+                        isRunning
+                          ? "text-emerald-900 dark:text-white"
+                          : isPaused
+                            ? "text-amber-600 dark:text-amber-300"
+                            : "text-slate-900 dark:text-gray-400"
+                      }`}
+                    >
+                      {formatHMS(elapsed)}
+                    </span>
+                    {s && (
+                      <button
+                        type="button"
+                        title="Edit timer"
+                        onClick={() => {
+                          const h = Math.floor(elapsed / 3600);
+                          const m = Math.floor((elapsed % 3600) / 60);
+                          const sec = elapsed % 60;
+                          setEditTimerModal({
+                            sessionId: s.id,
+                            stationName: r.name,
+                            hh: String(h).padStart(2, "0"),
+                            mm: String(m).padStart(2, "0"),
+                            ss: String(sec).padStart(2, "0"),
+                          });
+                        }}
+                        className="w-7 h-7 rounded-full bg-white/80 dark:bg-gray-700/80 border border-gray-200 dark:border-gray-600 flex items-center justify-center text-gray-500 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  {/* 4-Button Control Bar */}
+                  <div className="grid grid-flow-col auto-cols-fr gap-1 mb-2">
+                    {!s ? (
+                      <button
+                        type="button"
+                        onClick={() => startSession(r.id)}
+                        className="h-7 px-2 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white border border-indigo-600 text-[11.5px] font-semibold leading-none"
+                      >
+                        Start
+                      </button>
+                    ) : isPaused ? (
+                      <button
+                        type="button"
+                        onClick={() => pauseOrResume(s)}
+                        className="h-7 px-2 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11.5px] font-semibold leading-none"
+                      >
+                        Resume
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled
+                        className="h-7 px-2 rounded-md bg-slate-100 dark:bg-gray-700/60 text-slate-400 dark:text-gray-500 border border-slate-200 dark:border-gray-600 text-[11.5px] font-semibold leading-none cursor-not-allowed"
+                      >
+                        Start
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={!s || isPaused}
+                      onClick={() => s && pauseOrResume(s)}
+                      className={`h-7 px-2 rounded-md text-[11.5px] font-semibold leading-none border ${
+                        isRunning
+                          ? "bg-slate-800 hover:bg-slate-900 text-white border-slate-800 dark:bg-gray-900 dark:border-gray-600"
+                          : "bg-slate-100 dark:bg-gray-700/60 text-slate-400 dark:text-gray-500 border-slate-200 dark:border-gray-600 cursor-not-allowed"
+                      }`}
+                    >
+                      Pause
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={!s}
+                      onClick={() => s && markDone(s)}
+                      className={`h-7 px-2 rounded-md text-[11.5px] font-semibold leading-none ${
+                        s
+                          ? "bg-emerald-600 hover:bg-emerald-700 text-white"
+                          : "bg-slate-100 dark:bg-gray-700/60 text-slate-400 dark:text-gray-500 border border-slate-200 dark:border-gray-600 cursor-not-allowed"
+                      }`}
+                    >
+                      Done
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={!s}
+                      onClick={() => s && resetSession(s)}
+                      className={`h-7 px-2 rounded-md text-[11.5px] font-semibold leading-none border ${
+                        s
+                          ? "bg-white dark:bg-gray-700 hover:bg-slate-50 dark:hover:bg-gray-600 text-slate-700 dark:text-gray-200 border-slate-200 dark:border-gray-600"
+                          : "bg-white/60 dark:bg-gray-700/40 text-slate-400 dark:text-gray-500 border-slate-200 dark:border-gray-600 cursor-not-allowed"
+                      }`}
+                    >
+                      Reset
+                    </button>
+                  </div>
+
+                  {/* Collapsible 1P Details Pill */}
+                  <button
+                    type="button"
+                    disabled={!s}
+                    onClick={() =>
+                      setOpenDetails((p) => ({ ...p, [r.id]: !isExpanded }))
+                    }
+                    className="w-full h-[30.5px] flex items-center justify-between gap-2 mt-1 px-2 rounded-md bg-gray-50 dark:bg-gray-900/50 hover:bg-gray-100 dark:hover:bg-gray-700 border border-gray-100 dark:border-gray-700 text-[11px] font-semibold text-gray-600 dark:text-gray-300 mb-2 disabled:opacity-80"
+                  >
+                    <span>
+                      <span className="text-indigo-600 dark:text-indigo-400 font-bold">
+                        {s ? `${s.players}P` : "1P"}
+                      </span>{" "}
+                      Details · ₹
+                      {Number(breakdown?.hourly ?? r.base_rate_per_hr).toFixed(
+                        2,
+                      )}
+                      /hr
+                    </span>
+                    {isExpanded ? (
+                      <ChevronUp className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+
+                  {/* Expanded Details */}
+                  {s && isExpanded && (
+                    <div className="rounded-md bg-gray-50 dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 p-2.5 mb-2 space-y-2 text-[11.5px]">
+                      <div className="flex items-center justify-between">
+                        <span className="text-gray-500 font-medium">
+                          Players
+                        </span>
+                        <div className="flex gap-1">
+                          {Array.from(
+                            { length: maxPlayers },
+                            (_, i) => i + 1,
+                          ).map((n) => (
                             <button
-                              key={acc.name}
+                              key={n}
                               type="button"
-                              onClick={() => {
-                                const next = [
-                                  ...(s.accessories_used_json || []),
-                                ];
-                                const idx = next.findIndex(
-                                  (x) => x.name === acc.name,
-                                );
-                                if (idx >= 0) next[idx].qty += 1;
-                                else next.push({ ...acc, qty: 1 });
-                                updateSessionDetails(s, {
-                                  accessories_used_json: next,
-                                });
-                              }}
-                              className="px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 text-[10.5px] font-medium"
+                              onClick={() =>
+                                updateSessionDetails(s, { players: n })
+                              }
+                              className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
+                                s.players === n
+                                  ? "bg-indigo-600 text-white"
+                                  : "bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700"
+                              }`}
                             >
-                              + {acc.name} (₹{acc.price})
+                              {n}P
                             </button>
                           ))}
                         </div>
                       </div>
-                    ) : null}
 
-                    <div className="pt-1.5 border-t border-gray-200 dark:border-gray-700">
-                      <div className="text-[10.5px] text-gray-500 mb-1">
-                        Snacks
-                      </div>
-                      <div className="flex flex-wrap gap-1">
-                        {state.snacks.map((sn) => (
-                          <button
-                            key={sn.id}
-                            type="button"
-                            onClick={() => {
-                              const next = [...(s.snacks_used_json || [])];
-                              const idx = next.findIndex(
-                                (x) => x.snack_id === sn.id,
-                              );
-                              if (idx >= 0) next[idx].qty += 1;
-                              else
-                                next.push({
-                                  snack_id: sn.id,
-                                  name: sn.name,
-                                  sale_price: Number(sn.sale_price),
-                                  qty: 1,
+                      {gt?.accessories_json?.length ? (
+                        <div className="pt-1.5 border-t border-gray-200 dark:border-gray-700">
+                          <div className="text-[10.5px] text-gray-500 mb-1">
+                            Accessories
+                          </div>
+                          <div className="flex flex-wrap gap-1">
+                            {gt.accessories_json.map((acc) => (
+                              <button
+                                key={acc.name}
+                                type="button"
+                                onClick={() => {
+                                  const next = [
+                                    ...(s.accessories_used_json || []),
+                                  ];
+                                  const idx = next.findIndex(
+                                    (x) => x.name === acc.name,
+                                  );
+                                  if (idx >= 0) next[idx].qty += 1;
+                                  else next.push({ ...acc, qty: 1 });
+                                  updateSessionDetails(s, {
+                                    accessories_used_json: next,
+                                  });
+                                }}
+                                className="px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 text-[10.5px] font-medium"
+                              >
+                                + {acc.name} (₹{acc.price})
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      ) : null}
+
+                      <div className="pt-1.5 border-t border-gray-200 dark:border-gray-700">
+                        <div className="text-[10.5px] text-gray-500 mb-1">
+                          Snacks
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          {state.snacks.map((sn) => (
+                            <button
+                              key={sn.id}
+                              type="button"
+                              onClick={() => {
+                                const next = [...(s.snacks_used_json || [])];
+                                const idx = next.findIndex(
+                                  (x) => x.snack_id === sn.id,
+                                );
+                                if (idx >= 0) next[idx].qty += 1;
+                                else
+                                  next.push({
+                                    snack_id: sn.id,
+                                    name: sn.name,
+                                    sale_price: Number(sn.sale_price),
+                                    qty: 1,
+                                  });
+                                updateSessionDetails(s, {
+                                  snacks_used_json: next,
                                 });
-                              updateSessionDetails(s, {
-                                snacks_used_json: next,
-                              });
-                            }}
-                            className="px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 text-[10.5px] font-medium"
-                          >
-                            + {sn.name} (₹{sn.sale_price})
-                          </button>
-                        ))}
+                              }}
+                              className="px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 text-[10.5px] font-medium"
+                            >
+                              + {sn.name} (₹{sn.sale_price})
+                            </button>
+                          ))}
+                        </div>
                       </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* Footer Cost Row */}
-                <footer className="pt-2 border-t border-gray-200 dark:border-gray-700 flex items-center justify-between">
-                  <span className="text-xs text-gray-600 dark:text-gray-300 font-medium">
-                    Cost:
-                  </span>
-                  <span className="text-lg font-bold tabular-nums text-gray-900 dark:text-white">
-                    {formatCurrency(liveCost)}
-                  </span>
-                </footer>
-              </article>
-
-              {/* Below Active Card: Enter Customer Details (Optional) */}
-              {s && (
-                <div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setOpenCustomer((p) => ({ ...p, [r.id]: !p[r.id] }))
-                    }
-                    className="w-full text-[11px] font-semibold text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white text-center py-0.5"
-                  >
-                    {openCustomer[r.id]
-                      ? "Hide Customer Details"
-                      : "Enter Customer Details (Optional)"}
-                  </button>
-                  {openCustomer[r.id] && (
-                    <div className="grid grid-cols-2 gap-1.5 mt-1">
-                      <input
-                        type="text"
-                        placeholder="Customer name"
-                        value={custDrafts[s.id]?.name ?? s.customer_name ?? ""}
-                        onChange={(e) =>
-                          setCustDrafts((prev) => ({
-                            ...prev,
-                            [s.id]: {
-                              name: e.target.value,
-                              phone:
-                                prev[s.id]?.phone ?? s.customer_phone ?? "",
-                            },
-                          }))
-                        }
-                        onBlur={(e) =>
-                          updateSessionDetails(s, {
-                            customer_name: e.target.value,
-                          })
-                        }
-                        className="px-2.5 py-1 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-[11.5px]"
-                      />
-                      <input
-                        type="tel"
-                        inputMode="numeric"
-                        placeholder="Customer phone"
-                        value={
-                          custDrafts[s.id]?.phone ?? s.customer_phone ?? ""
-                        }
-                        onChange={(e) =>
-                          setCustDrafts((prev) => ({
-                            ...prev,
-                            [s.id]: {
-                              name: prev[s.id]?.name ?? s.customer_name ?? "",
-                              phone: e.target.value,
-                            },
-                          }))
-                        }
-                        onBlur={(e) =>
-                          updateSessionDetails(s, {
-                            customer_phone: e.target.value,
-                          })
-                        }
-                        className="px-2.5 py-1 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-[11.5px]"
-                      />
                     </div>
                   )}
-                </div>
-              )}
-            </div>
-          );
-        })}
-      </section>
+
+                  {/* Footer Cost Row */}
+                  <footer className="pt-2 border-t border-gray-200 dark:border-gray-700 flex items-center justify-between">
+                    <span className="text-xs text-gray-600 dark:text-gray-300 font-medium">
+                      Cost:
+                    </span>
+                    <span className="text-lg font-bold tabular-nums text-gray-900 dark:text-white">
+                      {formatCurrency(liveCost)}
+                    </span>
+                  </footer>
+                </article>
+
+                {/* Below Active Card: Enter Customer Details (Optional) */}
+                {s && (
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setOpenCustomer((p) => ({ ...p, [r.id]: !p[r.id] }))
+                      }
+                      className="w-full text-[11px] font-semibold text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white text-center py-0.5"
+                    >
+                      {openCustomer[r.id]
+                        ? "Hide Customer Details"
+                        : "Enter Customer Details (Optional)"}
+                    </button>
+                    {openCustomer[r.id] && (
+                      <div className="grid grid-cols-2 gap-1.5 mt-1">
+                        <input
+                          type="text"
+                          placeholder="Customer name"
+                          value={
+                            custDrafts[s.id]?.name ?? s.customer_name ?? ""
+                          }
+                          onChange={(e) =>
+                            setCustDrafts((prev) => ({
+                              ...prev,
+                              [s.id]: {
+                                name: e.target.value,
+                                phone:
+                                  prev[s.id]?.phone ?? s.customer_phone ?? "",
+                              },
+                            }))
+                          }
+                          onBlur={(e) =>
+                            updateSessionDetails(s, {
+                              customer_name: e.target.value,
+                            })
+                          }
+                          className="px-2.5 py-1 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-[11.5px]"
+                        />
+                        <input
+                          type="tel"
+                          inputMode="numeric"
+                          placeholder="Customer phone"
+                          value={
+                            custDrafts[s.id]?.phone ?? s.customer_phone ?? ""
+                          }
+                          onChange={(e) =>
+                            setCustDrafts((prev) => ({
+                              ...prev,
+                              [s.id]: {
+                                name: prev[s.id]?.name ?? s.customer_name ?? "",
+                                phone: e.target.value,
+                              },
+                            }))
+                          }
+                          onBlur={(e) =>
+                            updateSessionDetails(s, {
+                              customer_phone: e.target.value,
+                            })
+                          }
+                          className="px-2.5 py-1 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-[11.5px]"
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </section>
+      </div>
 
       {/* Right Column (354px Fixed): Action Bar + Sticky Billing Card */}
       <aside

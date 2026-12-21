@@ -22,6 +22,7 @@ import MonthlyRevenuePage from "./pages/reports/MonthlyRevenuePage";
 import SnacksReportPage from "./pages/reports/SnacksReportPage";
 import ActivityTimelinePage from "./pages/reports/ActivityTimelinePage";
 import ExpensesPage from "./pages/reports/ExpensesPage";
+import NeonUsagePage from "./pages/admin/NeonUsagePage";
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
@@ -54,66 +55,81 @@ export default function App() {
                 </RequireAuth>
               }
             >
-            <Route index element={<DashboardPage />} />
-            {/* Phase 1: Shop Setup */}
-            <Route path="shop-setup/rate-card" element={<RateCardPage />} />
-            <Route path="shop-setup/resources" element={<ResourcesPage />} />
-            <Route path="shop-setup/staff" element={<StaffPage />} />
-            <Route path="shop-setup/snacks" element={<SnacksPage />} />
-            <Route path="shop-setup/live-session" element={<LiveSessionViewPage />} />
-            <Route path="shop-setup/tax" element={<TaxConfigPage />} />
-            <Route path="shop-setup/details" element={<ShopDetailsPage />} />
+              <Route index element={<DashboardPage />} />
+              {/* Phase 1: Shop Setup */}
+              <Route path="shop-setup/rate-card" element={<RateCardPage />} />
+              <Route path="shop-setup/resources" element={<ResourcesPage />} />
+              <Route path="shop-setup/staff" element={<StaffPage />} />
+              <Route path="shop-setup/snacks" element={<SnacksPage />} />
+              <Route
+                path="shop-setup/live-session"
+                element={<LiveSessionViewPage />}
+              />
+              <Route path="shop-setup/tax" element={<TaxConfigPage />} />
+              <Route path="shop-setup/details" element={<ShopDetailsPage />} />
 
-            {/* Phase 1: Reports */}
-            <Route path="reports/usage" element={<SystemUsagePage />} />
-            <Route path="reports/daily-revenue" element={<DailyRevenuePage />} />
-            <Route path="reports/monthly-revenue" element={<MonthlyRevenuePage />} />
-            <Route path="reports/snacks" element={<SnacksReportPage />} />
-            <Route path="reports/timeline" element={<ActivityTimelinePage />} />
-            <Route path="reports/expenses" element={<ExpensesPage />} />
+              {/* Phase 1: Reports */}
+              <Route path="reports/usage" element={<SystemUsagePage />} />
+              <Route
+                path="reports/daily-revenue"
+                element={<DailyRevenuePage />}
+              />
+              <Route
+                path="reports/monthly-revenue"
+                element={<MonthlyRevenuePage />}
+              />
+              <Route path="reports/snacks" element={<SnacksReportPage />} />
+              <Route
+                path="reports/timeline"
+                element={<ActivityTimelinePage />}
+              />
+              <Route path="reports/expenses" element={<ExpensesPage />} />
 
-            {/* Phase 3+ */}
-            <Route
-              path="rewards/*"
-              element={
-                <PlaceholderPage
-                  title="Rewards Setup & CRM"
-                  phase="Phase 3"
-                  description="Membership plans (Hours, Wallet, Discount), loyalty points, and customer credit tracking."
-                />
-              }
-            />
-            <Route
-              path="devices/*"
-              element={
-                <PlaceholderPage
-                  title="Device Control"
-                  phase="Phase 4"
-                  description="PC Lock agent, TV Lock, and Smart Plug hardware integrations."
-                />
-              }
-            />
-            <Route
-              path="bookings"
-              element={
-                <PlaceholderPage
-                  title="Advanced Bookings"
-                  phase="Phase 3"
-                  description="Online & phone-in seat reservations with List and Seat views."
-                />
-              }
-            />
-            <Route
-              path="tournaments"
-              element={
-                <PlaceholderPage
-                  title="Tournaments"
-                  phase="Phase 3"
-                  description="Multi-game tournament brackets, entry fees, and prize pools."
-                />
-              }
-            />
-          </Route>
+              {/* Admin-only */}
+              <Route path="admin/neon-usage" element={<NeonUsagePage />} />
+
+              {/* Phase 3+ */}
+              <Route
+                path="rewards/*"
+                element={
+                  <PlaceholderPage
+                    title="Rewards Setup & CRM"
+                    phase="Phase 3"
+                    description="Membership plans (Hours, Wallet, Discount), loyalty points, and customer credit tracking."
+                  />
+                }
+              />
+              <Route
+                path="devices/*"
+                element={
+                  <PlaceholderPage
+                    title="Device Control"
+                    phase="Phase 4"
+                    description="PC Lock agent, TV Lock, and Smart Plug hardware integrations."
+                  />
+                }
+              />
+              <Route
+                path="bookings"
+                element={
+                  <PlaceholderPage
+                    title="Advanced Bookings"
+                    phase="Phase 3"
+                    description="Online & phone-in seat reservations with List and Seat views."
+                  />
+                }
+              />
+              <Route
+                path="tournaments"
+                element={
+                  <PlaceholderPage
+                    title="Tournaments"
+                    phase="Phase 3"
+                    description="Multi-game tournament brackets, entry fees, and prize pools."
+                  />
+                }
+              />
+            </Route>
           </Routes>
         </AuthProvider>
       </BrowserRouter>
